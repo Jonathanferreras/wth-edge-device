@@ -162,14 +162,16 @@ class Crossing:
 class BoatTracker:
     """Sightings in, crossing events out."""
 
-    def __init__(self, cfg, left_is: str = "WEST", right_is: str = "EAST", require_travel: bool = False) -> None:
+    def __init__(self, cfg, left_is: str = "WEST", right_is: str = "EAST", require_travel: bool = True,
+                 model: bool = True) -> None:
         self.cfg = cfg
-        # Motion-only mode: ripples move too, so a crossing only counts once it has travelled.
+        # A crossing only counts once it has travelled ``min_travel``: ripples move without
+        # going anywhere, and the model takes a rock exposed at low water for a boat.
         self.require_travel = require_travel
         self.left, self.right = left_is.upper(), right_is.upper()
         self.current: Crossing | None = None
         # Motion blobs score by size, not sureness, so the bar is for model sightings only.
-        self._start_confidence = 0.0 if require_travel else getattr(cfg, "start_confidence", 0.0)
+        self._start_confidence = getattr(cfg, "start_confidence", 0.0) if model else 0.0
 
     def _code(self, rightward: bool) -> str:
         a, b = (self.left, self.right) if rightward else (self.right, self.left)
