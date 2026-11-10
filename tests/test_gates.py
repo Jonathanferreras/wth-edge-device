@@ -107,6 +107,23 @@ def test_gate_tracker_follows_the_arm_down_and_up():
     assert 20 < changes[1][0] <= 24
 
 
+def test_gate_goes_back_to_down_after_readings_that_cant_tell():
+    """11:13 clip, gate_2 at 472 s: sun and workers gave in-between readings for a while."""
+    from wth_edge.detectors.gate import GateReading
+
+    cfg = cfgmod.GateDetectorSection()
+    tr = GateTracker(cfg)
+    seq = [(GateReading(0.9, False, stripe=0.8), 50), (GateReading(0.1, False, stripe=0.1), 50),
+           (GateReading(0.4, False, stripe=0.2), 100), (GateReading(0.1, False, stripe=0.1), 50)]
+    t, seen = 0.0, []
+    for reading, n in seq:
+        for _ in range(n):
+            if (c := tr.update(t, reading)):
+                seen.append(c)
+            t += 0.2
+    assert seen == ["up", "down", "unknown", "down"]
+
+
 def test_gate_tracker_unknown_in_the_dark():
     cfg = cfgmod.GateDetectorSection()
     tr = GateTracker(cfg)
