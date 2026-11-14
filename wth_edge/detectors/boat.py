@@ -126,9 +126,15 @@ class YoloBoat:
         if not mine.any():
             return None
         preds, scores = preds[mine], scores[mine]
+        h, w = frame.shape[:2]
+        # Too small to be a boat we could tell from a buoy (sizes in crop pixels here).
+        min_px = self.cfg.min_box_px * w / 1280
+        big = np.sqrt(np.maximum(preds[:, 2] * preds[:, 3], 0.0)) / scale >= min_px
+        if not big.any():
+            return None
+        preds, scores = preds[big], scores[big]
         j = int(np.argmax(scores))
         cx, cy, bw, bh = preds[j, :4]
-        h, w = frame.shape[:2]
         bx1 = (cx - bw / 2 - px) / scale
         by1 = (cy - bh / 2 - py) / scale
         bx2 = (cx + bw / 2 - px) / scale
@@ -162,6 +168,8 @@ class BoatTracker:
         self.require_travel = require_travel
         self.left, self.right = left_is.upper(), right_is.upper()
         self.current: Crossing | None = None
+        # Motion blobs score by size, not sureness, so the bar is for model sightings only.
+        self._start_confidence = 0.0 if require_travel else getattr(cfg, "start_confidence", 0.0)
 
     def _code(self, rightward: bool) -> str:
         a, b = (self.left, self.right) if rightward else (self.right, self.left)
@@ -183,7 +191,8 @@ class BoatTracker:
                 c.direction = self._code(sighting.cx > c.first_cx)
                 if c.announced:
                     events.append(self._event("boat_direction", t))
-            if not c.announced and c.hits >= self.cfg.min_hits and (c.direction or not self.require_travel):
+            if (not c.announced and c.hits >= self.cfg.min_hits and c.best_confidence >= self._start_confidence
+                    and (c.direction or not self.require_travel)):
                 c.announced = True
                 events.append(self._event("boat_started", t))
         elif c is not None:

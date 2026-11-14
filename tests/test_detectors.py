@@ -219,6 +219,20 @@ def test_boat_tracker_direction_and_end():
     assert end[0]["type"] == "boat_ended" and end[0]["direction"] == "e2w" and not tr.present
 
 
+def test_weak_sightings_cannot_start_a_crossing():
+    cfg = cfgmod.BoatDetectorSection(min_hits=2, gone_s=20, start_confidence=0.4)
+    tr = BoatTracker(cfg)
+    events = []
+    for i in range(30):  # a buoy the model is 0.3 sure about, for a minute
+        events += tr.update(i * 2.0, Sighting((0.90, 0.73, 0.91, 0.75), 0.3, "yolo"))
+    assert events == [] and not tr.present
+    events += tr.update(60.0, Sighting((0.60, 0.7, 0.68, 0.8), 0.55, "yolo"))
+    assert [e["type"] for e in events][:1] == ["boat_started"] and tr.present
+    # Once started, a weak sighting keeps it going.
+    tr.update(75.0, Sighting((0.55, 0.7, 0.63, 0.8), 0.3, "yolo"))
+    assert tr.update(90.0, None) == [] and tr.present
+
+
 def test_motion_only_needs_travel():
     tr = BoatTracker(cfgmod.BoatDetectorSection(), require_travel=True)
     for i in range(10):  # ripples in one place

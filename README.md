@@ -118,8 +118,10 @@ Profiles today:
   background subtraction in the boat boxes wakes YOLOv8s (`models/yolov8s.onnx`,
   COCO class `boat`, run through OpenCV, no PyTorch). The model also runs every 2 s when
   nothing moves, because a slow tug blends into the background. Two hits start a
-  crossing; the direction locks once the boat has moved 3% of the frame width; the
-  crossing ends 20 s after the last hit.
+  crossing, one of them at 0.4 or better (`start_confidence`; weaker hits only keep one
+  going), and boxes under 14 px across are ignored (`min_box_px`: a mooring buoy scored up
+  to 0.63 as a boat for ten minutes). The direction locks once the boat has moved 3% of
+  the frame width; the crossing ends 20 s after the last hit.
 - **AIS** (optional, `[ais] enabled = true`): vessel positions from aisstream.io for a
   1-mile box around the bridge (`site.bridge_lat` / `bridge_lon`, key in
   `WTH_AISSTREAM_KEY`). Each vessel gets its side of the bridge, whether it is closing on

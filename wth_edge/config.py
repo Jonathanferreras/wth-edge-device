@@ -282,8 +282,14 @@ class BoatDetectorSection:
     # otherwise (slow boats don't register as motion). 0 = only on motion.
     yolo_max_hz: float = 2.0
     yolo_idle_hz: float = 0.5
-    # A crossing needs this many sightings before it counts.
+    # A crossing needs this many sightings before it counts...
     min_hits: int = 2
+    # ...and one of them at least this sure. Weaker sightings (down to ``confidence``) keep
+    # a crossing going but can't start one.
+    start_confidence: float = 0.4
+    # Smallest box that can be a boat: the square root of its area in pixels of a 1280-wide
+    # frame. A mooring buoy 9 pixels across scored up to 0.63 as "boat" for ten minutes.
+    min_box_px: float = 14.0
     # Direction locks once the boat has moved this fraction of the frame width.
     min_travel: float = 0.03
     # The crossing ends after no sighting for this long.
