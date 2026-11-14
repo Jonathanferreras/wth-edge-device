@@ -34,6 +34,7 @@ def opencv_available() -> bool:
 LANES = ("northbound", "southbound")
 # Leaf boxes: "bridge" is the near leaf (the old single box), "far_leaf" the other one.
 LEAVES = {"bridge": "near", "far_leaf": "far"}
+LEAF_BOX = {which: name for name, which in LEAVES.items()}
 # Boat boxes: "boat" is the channel and the river beyond, "boat_near" the stretch of river
 # close to the camera that the main box can't cover without taking in the trees. Each gets
 # its own motion gate and model run; the best sighting of the frame feeds one tracker.
@@ -267,10 +268,14 @@ class Pipeline:
         for which, tr in (("near", self.bridge), ("far", self.far_leaf)):
             if self.stages is not None and not self.stages.looks_at_leaves:
                 break  # not watching the leaves: their last reading is stale
-            if tr is not None and tr.angle is not None and tr.position != "unknown":
+            if tr is None or LEAF_BOX[which] not in self.rois:
+                continue
+            if tr.angle is not None and tr.position != "unknown":
                 s.leaf_angles[which] = tr.angle
                 s.leaf_rates[which] = tr.rate
                 s.leaf_positions[which] = tr.position
+            else:
+                s.leaves_unread += 1
         s.gates = self.gate_summary()
         if self.boats is not None:
             b = self.boats.state()

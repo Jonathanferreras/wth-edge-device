@@ -66,6 +66,8 @@ class Signals:
     leaf_angles: dict[str, float] = field(default_factory=dict)
     leaf_rates: dict[str, float] = field(default_factory=dict)
     leaf_positions: dict[str, str] = field(default_factory=dict)
+    # Leaf boxes that are being watched but give no reading (too dark, or the view changed).
+    leaves_unread: int = 0
     boat_present: bool = False
     boat_direction: str | None = None   # "e2w" / "w2e"
     boat_confidence: float = 0.0
@@ -167,6 +169,10 @@ class OpeningMachine:
         """The phase the signals point at, and how long they must hold."""
         cfg = self.cfg
         leaves, _ = self._leaves(s)
+        if leaves == "flat" and s.leaves_unread and self.phase in ("lifting", "raised", "lowering"):
+            # One box shows the deck back, another can't be read: not enough to end an
+            # opening on. (The arms going up, or traffic flowing, still end it.)
+            leaves = None
         both_still = s.northbound == "standstill" and s.southbound == "standstill"
         deck_ok = s.deck_clear is None or s.deck_clear
         either_moving = bool(s.northbound_moving) or bool(s.southbound_moving) or bool(s.deck_moving)

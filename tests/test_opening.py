@@ -297,3 +297,20 @@ def test_traffic_flowing_both_ways_ends_an_opening():
     s.leaf_angles, s.leaf_positions = {"near": 5, "far": 60}, {"near": "closed", "far": "open"}
     events, _ = run(m, [(15, s)], t0=t)
     assert [e["phase"] for e in events] == ["flowing"]
+
+
+def test_one_leaf_box_closed_and_one_unreadable_does_not_end_an_opening():
+    m = machine()
+    up = leaves(70, 75)
+    up.leaf_positions = {"near": "open", "far": "open"}
+    events, t = run(m, [(5, flowing()), (30, stopped()), (20, up)])
+    assert m.phase == "raised"
+    # At night the near box goes dark while the far one shows the deck: not down yet.
+    half = leaves(5, 5)
+    half.leaf_angles, half.leaf_positions, half.leaves_unread = {"far": 3}, {"far": "closed"}, 1
+    events, t = run(m, [(30, half)], t0=t)
+    assert events == [] and m.phase == "raised"
+    down = leaves(5, 5)
+    down.leaf_positions = {"near": "closed", "far": "closed"}
+    events, _ = run(m, [(10, down)], t0=t)
+    assert [e["phase"] for e in events] == ["releasing"]

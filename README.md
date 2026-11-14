@@ -184,7 +184,8 @@ flowing -> gates_down -> lifting -> raised -> lowering -> releasing -> flowing
   opening in progress goes to `releasing`.
 - `lifting` / `lowering` follow the leaf trackers; `raised` needs every visible leaf up and
   steady. A tug often passes while the near leaf is still rising, so `lifting` straight to
-  `lowering` is normal.
+  `lowering` is normal. The opening ends when every leaf box reads `closed`: one box
+  showing the deck while the other can't be read (dark) is not enough.
 - `releasing`: leaves flat, the queue clearing (`heavy` for a minute); `flowing` after 10 s
   of movement.
 - `unknown` after 30 s with no readable signal.
