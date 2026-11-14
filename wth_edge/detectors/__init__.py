@@ -246,7 +246,8 @@ class Pipeline:
             elif positions:
                 leaves = "flat"
         boat = (self.boats is not None and self.boats.present) or bool(ais and ais.get("approaching"))
-        return StageInputs(lanes, leaves, boat, self.gate_summary())
+        opening = self.machine is not None and self.machine.phase in ("lifting", "raised", "lowering")
+        return StageInputs(lanes, leaves, boat, self.gate_summary(), opening)
 
     def gate_summary(self) -> str | None:
         """"up", "down" or None (no gate box, or none readable)."""

@@ -155,6 +155,8 @@ state machine follows the same rule: a leaf reading never starts an opening whil
 direction flows, and both directions flowing ends one (after 10 s, or after a minute,
 `leaf_override_s`, if a leaf still reads raised: at night glare reads as flow more often
 than a leaf reading is wrong).
+While the state machine has the bridge up, `watch` does not time out, so the leaves are
+still being looked at when they come down.
 
 Without lane boxes there is nothing to gate on, so the pipeline stays in `watch`/`track`.
 In `traffic` the leaves are not measured; their state reads `closed` with `assumed: true`,

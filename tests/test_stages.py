@@ -234,3 +234,16 @@ def test_one_lane_moving_does_not_end_track():
     run(m, [(20, cars(False, "flat")), (10, cars(False, "active")),
             (30, StageInputs({"northbound": True, "southbound": False}, "active"))])
     assert m.stage == "track"
+
+
+def test_the_leaves_stay_watched_while_the_bridge_is_up():
+    m = machine()
+    # Stopped traffic, leaves unreadable (dark), but the state machine has the bridge raised.
+    up = StageInputs(dict(STOPPED), None, False, None, True)
+    events, t = run(m, [(5, cars()), (300, up)])
+    assert [e["stage"] for e in events] == ["watch"] and events[0]["reason"] == "opening"
+    assert m.looks_at_leaves
+    # Opening over: back to the usual quiet timeout.
+    events, _ = run(m, [(60, cars(False, leaves="flat"))], t0=t)
+    assert [e["stage"] for e in events][:1] == ["traffic"]
+

@@ -17,7 +17,8 @@ Instead of measuring everything on every frame, the pipeline works in three stag
    the leaf box can look like a raised leaf, but cars can't drive over an open bridge.
 
 The barrier arms (``gate_*`` boxes, measured in every stage) coming down go straight from
-``traffic`` to ``watch``, and ``watch`` stays while they are down.
+``traffic`` to ``watch``, and ``watch`` stays while they are down. The same holds while the
+opening state machine has the bridge up: the leaves are watched until it says otherwise.
 
 Pure like ``Pipeline``: no threads, no clock, so ``wth-edge eval`` replays it. Without lane
 boxes there is no traffic to watch, so the machine stays in ``watch`` / ``track``.
@@ -47,6 +48,8 @@ class StageInputs:
     boat: bool = False
     # The barrier arms: "up", "down", or None (no gate boxes, or none readable).
     gates: str | None = None
+    # The opening state machine has the bridge lifting, raised or lowering.
+    opening: bool = False
 
 
 class StageMachine:
@@ -99,6 +102,8 @@ class StageMachine:
         if self.stage == "traffic":
             if s.gates == "down":
                 return [self._enter(t, "watch", "gates_down")]
+            if s.opening:
+                return [self._enter(t, "watch", "opening")]
             if not has_lanes:
                 return [self._enter(t, "watch", "no_lanes")]
             if self._stopped_since is not None and t - self._stopped_since >= cfg.stopped_s:
@@ -115,8 +120,10 @@ class StageMachine:
             if s.boat:
                 self.boat_seen = True
                 self._quiet_until = max(self._quiet_until or t, t + cfg.boat_quiet_s)
-            if s.gates == "down":
-                return []  # the arms are down: keep watching the leaves until they go up
+            if s.gates == "down" or s.opening:
+                # The arms are down, or the bridge is up but the leaves can't be read right
+                # now: keep watching them, or nothing would see them come down.
+                return []
             if not has_lanes or not lanes_readable:
                 return []  # nothing to go back to watching
             if self._moving_since is not None and t - self._moving_since >= cfg.resume_s:
