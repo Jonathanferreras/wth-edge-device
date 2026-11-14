@@ -169,6 +169,10 @@ class BridgeDetectorSection:
     canny_low: int = 40
     canny_high: int = 165
     hough_threshold: int = 40
+    # The Canny thresholds are for daylight. They scale down with the box's median gradient
+    # (about 35 by day, 8 at night) below dim_gradient, to no less than dim_scale_min.
+    dim_gradient: float = 30.0
+    dim_scale_min: float = 0.25
     # Median of the angles over this window, to ride out a missed frame.
     smooth_s: float = 3.0
     # A new position must hold this long before it is reported.
@@ -177,6 +181,45 @@ class BridgeDetectorSection:
     min_rate_deg_s: float = 1.0
     # No line for this long -> "unknown".
     lost_s: float = 10.0
+    # A line at this angle or more only counts once the leaf has been seen leaning (between
+    # closed_max_deg and this) since the box last read closed. Leaves reach 85 to 89 but are
+    # first seen at 45 to 78; posts and raised barrier arms stand at 87 to 90 from the start.
+    upright_deg: float = 82.0
+    # A steep line (above closed_max_deg) must be this long to be a leaf. Longer than
+    # min_line_px: a raised leaf's edge runs the height of the box, a truck's side doesn't.
+    steep_min_px: int = 50
+    # ...and this share of it must lie on edges that run its way. Hough joins up scattered
+    # edge pixels (trees), so a "line" through texture scores under 0.45; a leaf's edge 0.8 to 1.
+    line_support: float = 0.75
+    # Static edges: the furniture in the leaf box (lamp posts, poles), learned from the box
+    # itself, so a steep line lying on it is not read as a leaf. See StaticEdges.
+    static_enabled: bool = True
+    # The reference is kept on a more sensitive edge map (the Canny thresholds times this),
+    # so a faint post that only sometimes makes the usual map is still known.
+    static_canny_scale: float = 0.5
+    # Fold an edge map into the reference this often...
+    static_every_s: float = 5.0
+    # ...with this time constant. Much longer than an opening, so a raised leaf never
+    # becomes furniture.
+    static_tau_s: float = 3600.0
+    # While cars cross in both directions the bridge is certainly down, and the reference
+    # follows the scene with this much shorter time constant (sun and cloud, lamps at dusk).
+    static_fast_tau_s: float = 120.0
+    # The reference is used once it holds this many samples, taken a second apart after a
+    # start (a plain mean until then). Until then the leaves give no reading.
+    static_warmup: int = 6
+    # An edge is furniture when it was there for this share of the (weighted) time. Low: a
+    # post that only shows in sunshine is still a post.
+    static_share: float = 0.3
+    # A line is furniture when this share of it lies on static edges that run its way. A
+    # leaf's edge crossing trees scores up to 0.6, a post 0.8 to 1.
+    static_line_share: float = 0.7
+    # The "usual scene" is the edges that were there for this share of the time, and a flat
+    # line reads "closed" only while closed_seen_min of them are in view. A raised leaf
+    # hides them (and the deck's own edges are gone): 0.3 to 0.6 in view against 0.7 to 1
+    # with the bridge down. Below, a frame without a leaf line gives no reading at all.
+    usual_share: float = 0.6
+    closed_seen_min: float = 0.65
 
 
 @dataclass

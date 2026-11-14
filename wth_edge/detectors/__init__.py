@@ -56,7 +56,7 @@ class Pipeline:
         from ..config import REPO_ROOT
         from ..opening import OpeningMachine
         from .boat import BoatTracker, MotionGate, YoloBoat
-        from .bridge import BridgeTracker
+        from .bridge import BridgeTracker, StaticEdges
         from .stages import StageMachine
         from .traffic import DeckTracker, LaneTracker, LaneWatcher
 
@@ -66,6 +66,8 @@ class Pipeline:
         bcfg, boat, tcfg = config.bridge_detector, config.boat_detector, config.traffic_detector
         self.bridge = BridgeTracker(bcfg) if bcfg.enabled else None
         self.far_leaf = BridgeTracker(bcfg) if bcfg.enabled else None
+        # The furniture in each leaf box (lamp posts, poles), learned in every stage.
+        self.static = {name: StaticEdges(bcfg) for name in LEAVES} if bcfg.enabled and bcfg.static_enabled else {}
         self.gates: dict = {}  # name -> GateTracker, made when a gate box first shows up
         self.lanes = {name: LaneTracker(tcfg) for name in LANES} if tcfg.enabled else {}
         self.watchers = {name: LaneWatcher(tcfg) for name in (*LANES, "deck")} if tcfg.enabled else {}
@@ -95,7 +97,7 @@ class Pipeline:
         """``frame``: the lores RGB frame. ``hires``: an optional ``HiRes`` full-res frame,
         which the bridge (thin edges) and the boat model (small boats) both need. ``ais``:
         the latest ``AisSource.snapshot()``, when there is one."""
-        from .bridge import measure_angle
+        from .bridge import leaf_edges, measure_edges
         from .gate import GateTracker, measure_gate
 
         t0 = time.perf_counter()
@@ -105,15 +107,28 @@ class Pipeline:
         leaves_on = self.stages is None or self.stages.looks_at_leaves
         boats_on = self.stages is None or self.stages.looks_for_boats
         tracking = self.stages is not None and self.stages.stage == "track"
+        bcfg = self.config.bridge_detector
         for name, which in LEAVES.items():
-            if not leaves_on:
-                break
             tracker = self.bridge if which == "near" else self.far_leaf
+            static = self.static.get(name)
             if tracker is None or name not in rois:
                 continue
-            before = tracker.position
+            if not leaves_on and (static is None or not static.due(t)):
+                continue  # not watching the leaves, and the reference isn't due a sample
             src = hires.grey() if hires is not None else frame
-            changed = tracker.update(t, measure_angle(src, rois[name], self.config.bridge_detector))
+            found = leaf_edges(src, rois[name], bcfg)
+            if found is None:
+                continue
+            if static is not None:
+                static.learn(t, found, self._sure_down())
+            if not leaves_on:
+                continue
+            before = tracker.position
+            reading = None
+            if static is None or static.ready:  # no reference yet: a pole can't be told from a leaf
+                reading = measure_edges(found, (src.shape[1], src.shape[0]), bcfg, static,
+                                        self._arms_in(found.box, src.shape[1], src.shape[0]))
+            changed = tracker.update(t, reading)
             if changed:
                 events.append({"type": "bridge", "at": t, "leaf": which, "position": changed, "previous": before,
                                "angle_deg": tracker.state()["angle_deg"]})
@@ -174,6 +189,28 @@ class Pipeline:
             events += self.machine.update(t, self.signals(ais))
         self.last_ms = (time.perf_counter() - t0) * 1000
         return events
+
+    def _arms_in(self, box: tuple, w: int, h: int) -> list[tuple[float, float, float]]:
+        """The barrier arms that can reach into a leaf box: (pivot x, pivot y, length) in
+        the box's pixels. The pivot is the bottom middle of the arm's box, which is drawn
+        around the arm standing up."""
+        x1, y1, x2, y2 = box[:4]
+        arms = []
+        for name in gate_rois(self.rois):
+            gx1, gy1, gx2, gy2 = self.rois[name].to_pixels(w, h)
+            px, py, reach = (gx1 + gx2) / 2, gy2, gy2 - gy1
+            if x1 - reach <= px <= x2 + reach and y1 - reach <= py <= y2 + reach:
+                arms.append((px - x1, py - y1, reach))
+        return arms
+
+    def _sure_down(self) -> bool:
+        """Cars moving in both directions and no opening in progress: the bridge is down,
+        whatever a leaf box shows. (From the last frame's readings. The arm boxes don't get
+        a say: under a cloud shadow they read "down" with cars driving past them.)"""
+        lanes = [self.lanes[n] for n in LANES if n in self.lanes and n in self.rois]
+        if len(lanes) < len(LANES) or not all(tr.moving for tr in lanes):
+            return False
+        return self.machine is None or self.machine.phase not in ("lifting", "raised", "lowering")
 
     def _yolo_look(self, t: float, src, boat_rois: list[str]):
         """One model look. The model is the expensive part (~0.7 s a box on a Pi 5), so it

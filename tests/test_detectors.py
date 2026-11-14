@@ -8,7 +8,7 @@ from wth_edge.autorecord import AutoRecorder  # noqa: E402
 from wth_edge.camera import HiRes  # noqa: E402
 from wth_edge.detectors import Pipeline  # noqa: E402
 from wth_edge.detectors.boat import BoatTracker, Sighting  # noqa: E402
-from wth_edge.detectors.bridge import BridgeTracker, measure_angle  # noqa: E402
+from wth_edge.detectors.bridge import BridgeTracker, StaticEdges, leaf_edges, measure_angle  # noqa: E402
 
 
 def leaf(angle_deg, w=1280, h=720):
@@ -37,6 +37,134 @@ def test_measure_angle_lores_frame():
     assert r is not None and abs(r.angle_deg - 60) < 4
 
 
+def scene(leaf_deg=None, pole=True, deck=True, w=1280, h=720):
+    """A leaf box as the window sees it: the deck's flat edge, a lamp post, maybe a leaf."""
+    img = np.zeros((h, w), np.uint8)
+    if deck:
+        cv2.line(img, (400, 520), (860, 500), 255, 4)
+    if pole:
+        cv2.line(img, (700, 500), (700, 380), 255, 3)
+    if leaf_deg is not None:
+        a = np.radians(leaf_deg)
+        cv2.line(img, (500, 510), (int(500 + 200 * np.cos(a)), int(510 - 200 * np.sin(a))), 255, 4)
+    return img
+
+
+def learned(frames, cfg=None, every=1.0):
+    cfg = cfg or cfgmod.BridgeDetectorSection()
+    static = StaticEdges(cfg)
+    for i, img in enumerate(frames):
+        static.learn(i * every, leaf_edges(img, ROI, cfg))
+    return static, cfg
+
+
+def test_a_lamp_post_in_the_box_is_not_a_leaf():
+    # Before the reference exists the post is the only steep line, and reads as a leaf.
+    cfg = cfgmod.BridgeDetectorSection()
+    assert measure_angle(scene(), ROI, cfg).angle_deg > 80
+    static, cfg = learned([scene()] * 8)
+    assert static.ready
+    r = measure_angle(scene(), ROI, cfg, static)
+    assert r is not None and r.angle_deg < 10          # the deck, not the post
+    r = measure_angle(scene(leaf_deg=60), ROI, cfg, static)
+    assert r is not None and abs(r.angle_deg - 60) < 3  # a leaf in front of it still reads
+
+
+def test_a_steep_leaf_edge_wins_over_a_longer_flat_line():
+    static, cfg = learned([scene(pole=False)] * 8)
+    # The deck line is 460 px, the leaf's edge 200: the longest line would say "flat".
+    r = measure_angle(scene(leaf_deg=80, pole=False), ROI, cfg, static)
+    assert r is not None and abs(r.angle_deg - 80) < 3
+
+
+def test_texture_joined_up_by_hough_is_not_a_leaf():
+    # Dots along a steep line: enough votes for Hough, but not an edge.
+    img = scene(pole=False)
+    for i in range(0, 160, 6):
+        cv2.circle(img, (560 + i // 3, 480 - i), 1, 255, -1)
+    cfg = cfgmod.BridgeDetectorSection(hough_threshold=15)
+    static, cfg = learned([scene(pole=False)] * 8, cfg)
+    r = measure_angle(img, ROI, cfg, static)
+    assert r is not None and r.angle_deg < 10
+
+
+def test_flat_line_is_not_closed_when_the_usual_scene_is_gone():
+    static, cfg = learned([scene()] * 8)
+    # Deck and post hidden (a raised leaf too dim to give a line), some other flat line in view.
+    img = np.zeros((720, 1280), np.uint8)
+    cv2.line(img, (450, 300), (800, 300), 255, 3)
+    assert measure_angle(img, ROI, cfg, static) is None
+    assert static.still_there(leaf_edges(img, ROI, cfg)) < 0.2
+    assert static.still_there(leaf_edges(scene(), ROI, cfg)) > 0.9
+
+
+def test_the_usual_scene_without_any_flat_line_still_reads_closed():
+    static, cfg = learned([scene(deck=False)] * 8)  # only the post: nothing flat to find
+    r = measure_angle(scene(deck=False), ROI, cfg, static)
+    assert r is not None and r.angle_deg == 0.0 and r.line is None
+    tr = BridgeTracker(cfg)
+    tr.update(0.0, r)
+    assert tr.position == "closed" and tr.state()["line"] is None
+
+
+def test_furniture_is_learned_fast_while_cars_cross():
+    cfg = cfgmod.BridgeDetectorSection()
+    static, _ = learned([scene(pole=False)] * 8, cfg)
+    lamp, t = scene(), 10.0
+    for _ in range(12):  # a minute of traffic with the lamp newly lit
+        static.learn(t, leaf_edges(lamp, ROI, cfg), sure_down=True)
+        t += 5.0
+    assert measure_angle(lamp, ROI, cfg, static).angle_deg < 10
+    # The same minute without cars crossing would not have been enough.
+    static, _ = learned([scene(pole=False)] * 8, cfg)
+    for i in range(12):
+        static.learn(10.0 + 5 * i, leaf_edges(lamp, ROI, cfg))
+    assert measure_angle(lamp, ROI, cfg, static).angle_deg > 80
+
+
+def test_a_faint_leaf_in_the_dark_is_found():
+    # Night: everything a sixteenth as bright. Daylight thresholds see no edge at all.
+    night = lambda **kw: scene(**kw) // 16  # noqa: E731
+    day_only = cfgmod.BridgeDetectorSection(dim_scale_min=1.0)
+    assert measure_angle(night(leaf_deg=70), ROI, day_only) is None
+    static, cfg = learned([night()] * 8)
+    assert measure_angle(night(), ROI, cfg, static).angle_deg < 10
+    r = measure_angle(night(leaf_deg=70), ROI, cfg, static)
+    assert r is not None and abs(r.angle_deg - 70) < 3
+
+
+def test_a_barrier_arm_swinging_up_is_not_a_leaf():
+    static, cfg = learned([scene(pole=False)] * 8)
+    # The arm's pivot is where scene() starts its "leaf" line: (500, 510) in the frame.
+    x1, y1, _, _ = ROI.to_pixels(1280, 720)
+    arm = [(500 - x1, 510 - y1, 210.0)]
+    assert measure_angle(scene(leaf_deg=60, pole=False), ROI, cfg, static, arm).angle_deg < 10
+    # The same line with the pivot somewhere else is a leaf.
+    assert abs(measure_angle(scene(leaf_deg=60, pole=False), ROI, cfg, static, [(40.0, 40.0, 210.0)]).angle_deg - 60) < 3
+
+
+def test_an_opening_does_not_become_furniture_but_a_new_lamp_does():
+    cfg = cfgmod.BridgeDetectorSection()
+    static, _ = learned([scene(pole=False)] * 8, cfg)
+    t, up = 10.0, scene(leaf_deg=80, pole=False)
+    for _ in range(120):  # ten minutes with the leaf up
+        static.learn(t, leaf_edges(up, ROI, cfg))
+        t += 5.0
+    assert abs(measure_angle(up, ROI, cfg, static).angle_deg - 80) < 3
+    lamp = scene()
+    for _ in range(720):  # an hour with a lamp post that wasn't there before
+        static.learn(t, leaf_edges(lamp, ROI, cfg))
+        t += 5.0
+    assert measure_angle(lamp, ROI, cfg, static).angle_deg < 10
+
+
+def test_a_moved_box_starts_the_reference_over():
+    static, cfg = learned([scene()] * 8)
+    other = cfgmod.Roi(x=0.25, y=0.3, w=0.4, h=0.5)
+    static.learn(100.0, leaf_edges(scene(), other, cfg))
+    assert not static.ready
+
+
 def run_bridge(angles, dt=0.2):
     cfg = cfgmod.BridgeDetectorSection()
     tr = BridgeTracker(cfg)
@@ -63,6 +191,18 @@ def test_bridge_tracker_ignores_a_blip_and_times_out():
     assert seen == ["closed"]
     seen, tr = run_bridge([5] * 10 + [None] * 60)  # 12 s with no line
     assert seen == ["closed", "unknown"] and tr.state()["angle_deg"] is None
+
+
+def test_an_upright_line_out_of_nowhere_is_not_a_leaf():
+    # A post that a cloud shadow makes visible: 88 degrees from the first frame.
+    seen, tr = run_bridge([5] * 20 + [88] * 100)
+    assert seen == ["closed", "unknown"] and not tr.leaned
+    # A leaf gets there by leaning first, and is then believed while it stands upright.
+    seen, tr = run_bridge([5] * 20 + list(np.linspace(45, 88, 60)) + [88] * 100)
+    assert seen[0] == "closed" and seen[-1] == "open" and tr.leaned
+    # Down again: the next upright line has to earn it again.
+    seen, tr = run_bridge([5] * 20 + list(np.linspace(45, 88, 60)) + list(np.linspace(88, 5, 60)) + [5] * 20 + [89] * 30)
+    assert seen[-1] == "closed" and not tr.leaned
 
 
 def test_boat_tracker_direction_and_end():
@@ -156,7 +296,7 @@ def test_pipeline_bridge_from_hires_and_overlay_state():
     })
     pipe = Pipeline(cfg)
     events = []
-    for i in range(20):
+    for i in range(40):  # the first seconds only learn what is always in the box
         g = leaf(5)
         hi = HiRes(cv2.cvtColor(g, cv2.COLOR_GRAY2RGB), "rgb", (1280, 720))
         lores = cv2.resize(hi.rgb(), (640, 360))
@@ -191,7 +331,7 @@ def test_eval_runs_on_a_store(tmp_path):
     with av.open(str(p["video"]), "w") as c:
         s = c.add_stream("mpeg4", rate=10)
         s.width, s.height, s.pix_fmt = 1280, 720, "yuv420p"
-        for _ in range(30):
+        for _ in range(80):  # 8 s: the first five only learn what is always in the box
             img = cv2.cvtColor(leaf(5), cv2.COLOR_GRAY2RGB)
             for pkt in s.encode(av.VideoFrame.from_ndarray(img, format="rgb24")):
                 c.mux(pkt)

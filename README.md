@@ -67,11 +67,32 @@ Profiles today:
 
 `wth-edge run` watches the boxes in the live view about 5 times a second:
 
-- **Leaves** (`bridge` = the near leaf, `far_leaf` = the far one): the longest straight
-  edge in each box (Canny + Hough, ported from the old `bridge.py`) gives the leaf angle,
-  0° flat to 90° upright. A 3 s median and a 2 s hold turn it into `closed` / `opening` /
-  `open` / `closing` / `unknown` per leaf. The leaves lift one at a time, far leaf first,
-  so the far box is the earlier signal. Both read the full-resolution greyscale frame.
+- **Leaves** (`bridge` = the near leaf, `far_leaf` = the far one): a straight edge in each
+  box (Canny + Hough, ported from the old `bridge.py`) gives the leaf angle, 0° flat to 90°
+  upright. A 3 s median and a 2 s hold turn it into `closed` / `opening` / `open` /
+  `closing` / `unknown` per leaf. The leaves lift one at a time, far leaf first, so the far
+  box is the earlier signal. Both read the full-resolution greyscale frame. Which edge
+  counts took a week of clips to get right (`[bridge_detector]`):
+  - A steep line is a leaf only if most of its length lies on edges that run the same way
+    (`line_support`). Hough joins scattered edge pixels in the trees into "lines" at any
+    angle; those score under 0.45, a leaf's edge 0.8 to 1.
+  - Each box keeps a slow reference of the edges that are always in it, by direction
+    (`StaticEdges`: an hour's memory, two minutes' while cars cross in both directions,
+    which proves the bridge is down). A steep line lying on those is furniture: at night a
+    lit lamp post in the far box read as a leaf raised to 90°, a few hundred times a
+    night. The reference needs 5 s after a start, and the leaves give no reading until then.
+  - A steep line that passes both tests wins over a longer flat one, so a raised leaf's
+    flat top edge, or the horizon behind it, no longer flips the reading to 0°.
+  - A line at 82° or more (`upright_deg`) only counts once the box has seen the leaf
+    leaning. A leaf leans on its way up; a post that a cloud shadow has just made visible,
+    before the reference knows it, is upright from the first frame.
+  - A line that points at a barrier arm's pivot (the bottom middle of its `gate_*` box)
+    and ends within the arm's reach is the arm. Swinging up, it leans like a leaf.
+  - In the dark a raised leaf is a faint silhouette, so the edge thresholds come down with
+    the box's median gradient (`dim_gradient`, `dim_scale_min`), to a quarter at night.
+  - With no leaf line, the box reads `closed` only while its usual scene is in view
+    (`closed_seen_min`). A raised leaf hides it, also when the leaf itself is too dim to
+    give a line, and the box then has no reading (`unknown` after 10 s) instead of `closed`.
 - **Barrier arms** (`gate_1` … `gate_4`, one box drawn around each raised arm): the arms
   are yellow-orange, so each box reads the share of its rows holding arm-coloured pixels
   (`[gate_detector]` hue, saturation and value bounds): 0.7 or more is `up`, 0.3 or less
