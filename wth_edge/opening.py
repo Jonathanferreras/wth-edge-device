@@ -122,6 +122,7 @@ class OpeningMachine:
         self._last_signal: float | None = None
         self._opening: dict[str, Any] | None = None   # the opening in progress
         self._boat_seen_in_opening = False
+        self._leaves_lost_since: float | None = None
         self.boat_direction: str | None = None
         self.boat_source: str | None = None
         self.wait: dict[str, Any] | None = None
@@ -173,6 +174,16 @@ class OpeningMachine:
             # One box shows the deck back, another can't be read: not enough to end an
             # opening on. (The arms going up, or traffic flowing, still end it.)
             leaves = None
+        # A raised leaf gives a line every few seconds, even at night. No leaf line for a
+        # good while, with the boxes still unreadable, is the queue's headlights washing
+        # out the view of a bridge that is already down, not a leaf that vanished.
+        if self.phase in ("lifting", "raised", "lowering") and leaves is None:
+            if self._leaves_lost_since is None:
+                self._leaves_lost_since = t
+            elif t - self._leaves_lost_since >= cfg.leaves_lost_s:
+                return "releasing", 0.0
+        else:
+            self._leaves_lost_since = None
         both_still = s.northbound == "standstill" and s.southbound == "standstill"
         deck_ok = s.deck_clear is None or s.deck_clear
         either_moving = bool(s.northbound_moving) or bool(s.southbound_moving) or bool(s.deck_moving)

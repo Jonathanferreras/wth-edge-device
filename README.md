@@ -186,6 +186,9 @@ flowing -> gates_down -> lifting -> raised -> lowering -> releasing -> flowing
   steady. A tug often passes while the near leaf is still rising, so `lifting` straight to
   `lowering` is normal. The opening ends when every leaf box reads `closed`: one box
   showing the deck while the other can't be read (dark) is not enough.
+  With no leaf box readable for 45 s (`leaves_lost_s`) the bridge is taken to be down: a
+  raised leaf gives a line every few seconds even at night, and what hides the view then
+  is the released queue's headlights.
 - `releasing`: leaves flat, the queue clearing (`heavy` for a minute); `flowing` after 10 s
   of movement.
 - `unknown` after 30 s with no readable signal.

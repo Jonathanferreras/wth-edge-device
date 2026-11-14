@@ -314,3 +314,20 @@ def test_one_leaf_box_closed_and_one_unreadable_does_not_end_an_opening():
     down.leaf_positions = {"near": "closed", "far": "closed"}
     events, _ = run(m, [(10, down)], t0=t)
     assert [e["phase"] for e in events] == ["releasing"]
+
+
+def test_leaves_unreadable_for_long_mid_opening_means_the_bridge_is_down():
+    m = machine(leaves_lost_s=45)
+    up = leaves(70, 75)
+    up.leaf_positions = {"near": "open", "far": "open"}
+    events, t = run(m, [(5, flowing()), (30, stopped()), (20, up)])
+    assert m.phase == "raised"
+    dark = leaves(5, 5)   # the queue's headlights: neither box gives a reading
+    dark.leaf_angles, dark.leaf_positions, dark.leaves_unread = {}, {}, 2
+    events, t = run(m, [(40, dark)], t0=t)
+    assert events == [] and m.phase == "raised"
+    events, t = run(m, [(10, up)], t0=t)      # a leaf line again: still up, the clock restarts
+    events, t = run(m, [(40, dark)], t0=t)
+    assert events == [] and m.phase == "raised"
+    events, _ = run(m, [(10, dark)], t0=t)
+    assert [e["phase"] for e in events] == ["releasing"]

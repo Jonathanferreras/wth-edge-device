@@ -378,6 +378,9 @@ class OpeningSection:
     flat_hold_s: float = 3.0
     # Either direction moving again this long -> flowing.
     release_hold_s: float = 10.0
+    # Mid-opening with no leaf box readable for this long -> releasing (the bridge is
+    # taken to be down: see OpeningMachine._target).
+    leaves_lost_s: float = 45.0
     # No usable traffic or leaf signal for this long -> unknown.
     unknown_after_s: float = 30.0
     # Typical phase durations until the device has its own history.
