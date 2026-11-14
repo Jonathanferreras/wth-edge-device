@@ -152,7 +152,9 @@ traffic --(no lane moving 15 s)--> watch --(a leaf moving or up)--> track
 Traffic flowing in both directions for 5 s ends `track` whatever the leaves read: a pole
 in a leaf box can look like a raised leaf, but cars can't cross an open bridge. The opening
 state machine follows the same rule: a leaf reading never starts an opening while either
-direction flows, and both directions flowing ends one.
+direction flows, and both directions flowing ends one (after 10 s, or after a minute,
+`leaf_override_s`, if a leaf still reads raised: at night glare reads as flow more often
+than a leaf reading is wrong).
 
 Without lane boxes there is nothing to gate on, so the pipeline stays in `watch`/`track`.
 In `traffic` the leaves are not measured; their state reads `closed` with `assumed: true`,

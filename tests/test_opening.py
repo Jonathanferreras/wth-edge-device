@@ -290,11 +290,12 @@ def test_leaf_reading_with_traffic_flowing_is_not_an_opening():
 
 
 def test_traffic_flowing_both_ways_ends_an_opening():
-    m = machine(release_hold_s=10)
+    m = machine(release_hold_s=10, leaf_override_s=60)
     events, t = run(m, [(5, flowing()), (30, stopped()), (20, leaves(5, 60, rate_far=2.0))])
     assert m.phase == "lifting"
+    # The leaves no longer read: flowing traffic ends it after the short hold.
     s = flowing("heavy", "heavy")
-    s.leaf_angles, s.leaf_positions = {"near": 5, "far": 60}, {"near": "closed", "far": "open"}
+    s.leaf_angles = {}
     events, _ = run(m, [(15, s)], t0=t)
     assert [e["phase"] for e in events] == ["flowing"]
 
@@ -331,3 +332,17 @@ def test_leaves_unreadable_for_long_mid_opening_means_the_bridge_is_down():
     assert events == [] and m.phase == "raised"
     events, _ = run(m, [(10, dark)], t0=t)
     assert [e["phase"] for e in events] == ["releasing"]
+
+
+def test_a_raised_leaf_is_believed_over_flowing_traffic_for_a_while():
+    # At night glare reads as flow on both lanes while the leaves stand up.
+    m = machine(release_hold_s=10, leaf_override_s=60)
+    events, t = run(m, [(5, flowing()), (30, stopped()), (20, leaves(5, 60, rate_far=2.0))])
+    assert m.phase == "lifting"
+    s = flowing("heavy", "heavy")
+    s.leaf_angles, s.leaf_positions = {"near": 5, "far": 60}, {"near": "closed", "far": "open"}
+    events, t = run(m, [(30, s)], t0=t)
+    assert events == [] and m.phase == "lifting"
+    # But not for ever: a leaf reading that never changes while cars cross is wrong.
+    events, _ = run(m, [(40, s)], t0=t)
+    assert [e["phase"] for e in events] == ["flowing"]

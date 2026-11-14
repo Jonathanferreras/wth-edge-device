@@ -195,15 +195,20 @@ class OpeningMachine:
         # Cars flowing and the bridge moving can't both be true: the gates stop traffic
         # before a leaf lifts. Traffic flowing in both directions ends an opening (the leaf
         # reading was wrong); either direction flowing means a leaf reading can't start one.
+        # While a leaf still reads raised it is the traffic reading that is more often
+        # wrong (glare at night reads as flow), so then it has to hold much longer.
+        leaf_up = leaves in ("up", "mid", "moving_up", "moving_down")
+        override_hold = cfg.leaf_override_s if leaf_up else cfg.release_hold_s
         if self.phase in ("lifting", "raised", "lowering") and all(flowing):
-            return "flowing", cfg.release_hold_s
+            return "flowing", override_hold
         if self.phase not in ("lifting", "raised", "lowering") and any(flowing):
             leaves = None
         # The arms stand up only while traffic may cross, so with the arms up a leaf reading
-        # is a pole or a lamp, not an opening; and the arms going up ends one.
+        # is a pole or a lamp, not an opening; and the arms going up ends one. Same caution:
+        # the arm boxes sit in front of the raised leaves and can read "up" off them.
         if gates_up:
             if self.phase in ("lifting", "raised", "lowering"):
-                return "releasing", cfg.release_hold_s
+                return "releasing", override_hold
             leaves = None
 
         if leaves == "moving_up":

@@ -381,6 +381,9 @@ class OpeningSection:
     # Mid-opening with no leaf box readable for this long -> releasing (the bridge is
     # taken to be down: see OpeningMachine._target).
     leaves_lost_s: float = 45.0
+    # Traffic flowing both ways, or the arms up, while a leaf still reads raised: one of
+    # the two is wrong. The leaf reading is believed for this long before traffic wins.
+    leaf_override_s: float = 60.0
     # No usable traffic or leaf signal for this long -> unknown.
     unknown_after_s: float = 30.0
     # Typical phase durations until the device has its own history.
