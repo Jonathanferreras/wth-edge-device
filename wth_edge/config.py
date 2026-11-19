@@ -260,6 +260,12 @@ class GateDetectorSection:
     # box): with the whole frame's median grey below this, every box reads "unknown".
     # Night frames sit at 6-16, daylight and dusk at 130+.
     night_below: float = 60.0
+    # Sunlit raised leaves behind gate_2 / gate_3 are arm-coloured too, but all across the
+    # box and both sides of it, where an arm is one narrow column. The colour counts as
+    # "up" only while the less coloured side (one box width left or right) has at most this
+    # share of the box's own arm-pixel share. Leaves give 0.8-1.3, arms 0.0-0.2 (one side
+    # can hold the next arm).
+    side_ratio_max: float = 0.5
     # Majority of the readings over this window; a change must hold for hold_s.
     smooth_s: float = 3.0
     hold_s: float = 2.0

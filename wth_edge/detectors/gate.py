@@ -34,12 +34,13 @@ class GateReading:
     length: float = 0.0          # the arm's length (the box height), in frame fractions of the height
     aspect: float = 16 / 9       # frame width over height
     stripe: float | None = None  # share of the box's rows with a bright upright stripe
+    spread: bool = False         # arm colour as thick beside the box as in it (a leaf)
 
     def position(self, cfg) -> str | None:
         if self.dark:
             return None
         stripe = self.stripe
-        if self.share >= cfg.up_min or (stripe is not None and stripe >= cfg.stripe_up_min):
+        if (self.share >= cfg.up_min and not self.spread) or (stripe is not None and stripe >= cfg.stripe_up_min):
             return "up"
         if self.share <= cfg.down_max and (stripe is None or stripe <= cfg.stripe_down_max):
             return "down"
@@ -67,7 +68,13 @@ def measure_gate(frame: np.ndarray, roi, cfg, side: str | None = None) -> GateRe
     crop = frame[y1:y2, x1:x2]
     dark = float(crop.mean()) < cfg.dark_below or is_night(frame, cfg)
     rows = arm_mask(crop, cfg).any(axis=1)
-    reading = GateReading(float(rows.mean()), dark, stripe=stripe_share(frame, (x1, y1, x2, y2), cfg))
+    mask = arm_mask(frame[y1:y2, max(0, x1 - (x2 - x1)):x2 + (x2 - x1)], cfg)
+    off = x1 - max(0, x1 - (x2 - x1))
+    inner = float(mask[:, off:off + x2 - x1].mean())
+    sides = [float(m.mean()) for m in (mask[:, :off], mask[:, off + x2 - x1:]) if m.size]
+    spread = bool(sides) and inner > 0 and min(sides) > cfg.side_ratio_max * inner
+    reading = GateReading(float(rows.mean()), dark, stripe=stripe_share(frame, (x1, y1, x2, y2), cfg),
+                          spread=spread)
     if not dark:
         _swing(frame, (x1 + x2) / 2, y2, y2 - y1, cfg, reading, side)
     return reading
