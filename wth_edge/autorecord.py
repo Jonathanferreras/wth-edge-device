@@ -9,8 +9,9 @@ holds the seconds before the trigger. Without the state machine the bridge posit
 Manual clips are never stopped from here, and neither are self-tuning chunks (trigger
 ``tune``): while a tuning session holds the recorder, auto-recording stands aside. When an automatic clip hits the maximum length,
 or someone stops it from the panel, while the bridge is still up or the boat still there, a
-new clip does not start until things go quiet. So pressing Stop sticks, and a stuck
-detector can't fill the disk with back-to-back clips.
+new clip does not start until things go quiet, or until the leaves start moving when they
+were not before. So pressing Stop sticks, and a stuck detector can't fill the disk with
+back-to-back clips, but a barrier-arm reading stuck on "down" can't hide a real opening.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ log = logging.getLogger(__name__)
 MOVING = ("opening", "open", "closing")
 # With the state machine running, a clip covers the whole opening from the gates going down.
 ACTIVE_PHASES = ("gates_down", "lifting", "raised", "lowering", "releasing")
+# Phases in which the leaves themselves are off flat.
+LEAF_PHASES = ("lifting", "raised", "lowering")
 
 
 class AutoRecorder:
@@ -36,6 +39,17 @@ class AutoRecorder:
         self._quiet_since: float | None = None
         self._last_log = 0.0
         self._blocked = False  # after a max-length stop, until quiet
+        self._blocked_level = 0  # how much was going on when the block began
+
+    @staticmethod
+    def level(st: dict[str, Any]) -> int:
+        """2 while the leaves are moving or up, else 1 (gates down, releasing, a boat)."""
+        opening = st.get("opening") or {}
+        if opening.get("phase") in LEAF_PHASES:
+            return 2
+        if not opening and (st.get("bridge") or {}).get("position") in MOVING:
+            return 2
+        return 1
 
     def reason(self, st: dict[str, Any]) -> str | None:
         if self.cfg.on_boat and (st.get("boat") or {}).get("present"):
@@ -90,6 +104,11 @@ class AutoRecorder:
             rec.hold_auto = None  # only matters while the same event continues
         else:
             self._quiet_since = None
+            if self._blocked and self.level(st) > self._blocked_level:
+                # Blocked on gates or a boat alone, and now the leaves are moving: that is a
+                # new event (a stuck arm reading must not hide an opening).
+                log.info("auto-record: leaves moving while blocked; starting a new clip")
+                self._blocked = False
 
         trigger = rec.active_trigger
         if trigger is None:
@@ -98,6 +117,7 @@ class AutoRecorder:
                     # The last auto clip ran out, or was stopped by hand, while this continued.
                     rec.hold_auto = None
                     self._blocked = True
+                    self._blocked_level = self.level(st)
                     log.info("auto-record: clip ended while %s continues; waiting for quiet", why)
                     return
                 try:

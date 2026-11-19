@@ -303,6 +303,27 @@ def test_autorecord_waits_after_max_length():
     assert rec.started == ["bridge", "bridge"]
 
 
+def test_autorecord_block_on_gates_lifts_when_leaves_move():
+    rec = FakeRecorder()
+    auto = AutoRecorder(cfgmod.AutoRecordSection(), 1.0, rec)
+    gates = {"bridge": {"position": "closed"}, "boat": {"present": False}, "opening": {"phase": "gates_down"}}
+    auto([], gates, now=0)
+    rec.stop()
+    rec.hold_auto = "x"  # ran out while the arms still read down
+    auto([], gates, now=601)
+    auto([], gates, now=1200)
+    assert rec.started == ["bridge"]
+    auto([], {**gates, "opening": {"phase": "lifting"}}, now=2500)
+    assert rec.started == ["bridge", "bridge"]
+    # A clip that runs out while the bridge is up stays blocked through lowering.
+    rec.stop()
+    rec.hold_auto = "y"
+    auto([], {**gates, "opening": {"phase": "raised"}}, now=3200)
+    auto([], {**gates, "opening": {"phase": "lowering"}}, now=3210)
+    auto([], gates, now=3220)
+    assert rec.started == ["bridge", "bridge"]
+
+
 def test_pipeline_bridge_from_hires_and_overlay_state():
     cfg = cfgmod.from_dict({
         "boat_detector": {"confirm": "motion"},
