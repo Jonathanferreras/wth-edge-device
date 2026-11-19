@@ -28,18 +28,20 @@ POSITIONS = ("up", "down", "unknown")
 @dataclass
 class GateReading:
     share: float                 # share of the box's rows with arm pixels
-    dark: bool                   # too dark to see the colour
+    dark: bool                   # too dark to see the colour, or night
     angle_deg: float | None = None  # the arm's direction from its base, 0-180 (90 = up)
     pivot: tuple[float, float] | None = None  # the base, in frame fractions
     length: float = 0.0          # the arm's length (the box height), in frame fractions of the height
     aspect: float = 16 / 9       # frame width over height
+    stripe: float | None = None  # share of the box's rows with a bright upright stripe
 
     def position(self, cfg) -> str | None:
         if self.dark:
             return None
-        if self.share >= cfg.up_min:
+        stripe = self.stripe
+        if self.share >= cfg.up_min or (stripe is not None and stripe >= cfg.stripe_up_min):
             return "up"
-        if self.share <= cfg.down_max:
+        if self.share <= cfg.down_max and (stripe is None or stripe <= cfg.stripe_down_max):
             return "down"
         return None
 
@@ -63,12 +65,31 @@ def measure_gate(frame: np.ndarray, roi, cfg, side: str | None = None) -> GateRe
     if x2 - x1 < 2 or y2 - y1 < 4:
         return None
     crop = frame[y1:y2, x1:x2]
-    dark = float(crop.mean()) < cfg.dark_below
+    dark = float(crop.mean()) < cfg.dark_below or is_night(frame, cfg)
     rows = arm_mask(crop, cfg).any(axis=1)
-    reading = GateReading(float(rows.mean()), dark)
+    reading = GateReading(float(rows.mean()), dark, stripe=stripe_share(frame, (x1, y1, x2, y2), cfg))
     if not dark:
         _swing(frame, (x1 + x2) / 2, y2, y2 - y1, cfg, reading, side)
     return reading
+
+
+def is_night(frame: np.ndarray, cfg) -> bool:
+    """The whole frame is dark (a coarse sample of it is plenty)."""
+    return float(np.median(frame[::16, ::16])) < cfg.night_below
+
+
+def stripe_share(frame: np.ndarray, box: tuple[int, int, int, int], cfg) -> float:
+    """Share of the box's rows with a pixel at least ``stripe_delta`` brighter than the
+    row's median over the box and one box width either side: a raised arm, whatever its
+    colour in this light, is a bright upright stripe against the trees."""
+    x1, y1, x2, y2 = box
+    w = frame.shape[1]
+    bw = x2 - x1
+    cx1, cx2 = max(0, x1 - bw), min(w, x2 + bw)
+    grey = frame[y1:y2, cx1:cx2].astype(np.int16).sum(axis=2) // 3
+    med = np.median(grey, axis=1, keepdims=True)
+    inner = grey[:, x1 - cx1:x2 - cx1]
+    return float(((inner - med).max(axis=1) >= cfg.stripe_delta).mean())
 
 
 SWING_RANGE = {"right": (0.0, 95.0), "left": (85.0, 180.0)}

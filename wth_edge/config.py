@@ -246,6 +246,20 @@ class GateDetectorSection:
     down_max: float = 0.3
     # A box darker than this (mean grey 0-255) can't show the colour: "unknown".
     dark_below: float = 40.0
+    # The colour fails in low sun: through the NoIR camera a raised arm in shade reads pale
+    # pink, too dark for val_min (Nov 17/18 afternoons, arms up read "down" for an hour).
+    # So the box is also checked for a bright upright stripe: the share of its rows where
+    # some pixel is at least stripe_delta brighter than the row's median over the box and
+    # one box width either side. A raised arm gives 0.4-0.9, an empty box 0.0-0.3.
+    stripe_delta: float = 40.0
+    # "up" when the stripe share is at least this (or the colour says up); "down" only when
+    # both the colour and the stripe say so.
+    stripe_up_min: float = 0.45
+    stripe_down_max: float = 0.2
+    # At night the arms can't be seen at all (an arm standing up reads the same as an empty
+    # box): with the whole frame's median grey below this, every box reads "unknown".
+    # Night frames sit at 6-16, daylight and dusk at 130+.
+    night_below: float = 60.0
     # Majority of the readings over this window; a change must hold for hold_s.
     smooth_s: float = 3.0
     hold_s: float = 2.0

@@ -45,6 +45,28 @@ def test_measure_gate(angle, want):
     assert r.position(cfg) == want and not r.dark
 
 
+PALE = (215, 185, 200)  # a raised arm in shade through the NoIR camera: no orange left
+
+
+def test_measure_gate_pale_arm_reads_up_by_its_stripe():
+    cfg = cfgmod.GateDetectorSection()
+    img = arm(None)
+    x1, y1, x2, y2 = ROI.to_pixels(1280, 720)
+    cv2.line(img, ((x1 + x2) // 2, y1), ((x1 + x2) // 2, y2), PALE, 5)
+    r = measure_gate(img, ROI, cfg)
+    assert r.share <= cfg.down_max and r.stripe >= cfg.stripe_up_min and r.position(cfg) == "up"
+    assert measure_gate(arm(None), ROI, cfg).stripe <= cfg.stripe_down_max
+
+
+def test_measure_gate_unknown_at_night_even_with_a_lit_box():
+    cfg = cfgmod.GateDetectorSection()
+    img = (arm(90).astype(np.float32) * 0.1).astype(np.uint8)
+    x1, y1, x2, y2 = ROI.to_pixels(1280, 720)
+    img[y1:y2, x1:x2] = arm(90)[y1:y2, x1:x2]  # a floodlight on the box, the rest dark
+    r = measure_gate(img, ROI, cfg)
+    assert r.dark and r.position(cfg) is None
+
+
 @pytest.mark.parametrize("angle", [90, 60, 30, 135])
 def test_measure_gate_follows_the_swing(angle):
     r = measure_gate(arm(angle), ROI, cfgmod.GateDetectorSection())
