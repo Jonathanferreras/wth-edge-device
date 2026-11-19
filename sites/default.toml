@@ -73,11 +73,8 @@ h = 0.18
 # through; the arms come down before the bridge opens. Marked by hand on clip
 # 20261109T183046Z (Nov 10 2026); gate_1 and gate_2 tightened to the arm's column on
 # 20261110T161325Z, so sunlit grass and road stay out.
-[site.rois.gate_1]
-x = 0.010
-y = 0.590
-w = 0.022
-h = 0.102
+# gate_1 (x 0.010, y 0.590, w 0.022, h 0.102) is left out: it stood up through the Nov 17
+# and Nov 18 afternoon openings while the other three were down, so it can't vote.
 
 [site.rois.gate_2]
 x = 0.163
