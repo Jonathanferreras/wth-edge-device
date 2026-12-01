@@ -1,4 +1,5 @@
 import threading
+import time
 
 from PIL import Image
 
@@ -177,3 +178,22 @@ def test_display_service_runs_in_art_mode(tmp_path):
     timer.start()
     assert run_display(cfg, stop) == 0
     assert Image.open(tmp_path / "screen.png").size == (240, 240)
+
+
+def test_web_screen_carries_what_the_dashboard_draws():
+    from wth_edge.display.art.live import DEMOS, web_screen
+
+    state = DEMOS["live-fog"][0]
+    noon = time.mktime((2026, 11, 4, 12, 0, 0, 0, 0, -1))
+    out = web_screen({**state, "recording": {"recording": True, "label": "x"}}, (22, 6), "f", noon)
+    assert out == {
+        "status": "ok",
+        "recording": True,
+        "weather": {"ok": True, "kind": "fog", "precipitation_mm": 0.0, "visibility_m": 600, "lowvis_below_m": None},
+        "quiet_hours": False,
+        "temperature_unit": "F",
+    }
+    late = time.mktime((2026, 11, 4, 23, 0, 0, 0, 0, -1))
+    assert web_screen(None, (22, 6), "C", late) == {
+        "status": None, "recording": False, "weather": None, "quiet_hours": True, "temperature_unit": "C",
+    }
