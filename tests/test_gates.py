@@ -56,6 +56,9 @@ def test_measure_gate_pale_arm_reads_up_by_its_stripe():
     r = measure_gate(img, ROI, cfg)
     assert r.share <= cfg.down_max and r.stripe >= cfg.stripe_up_min and r.position(cfg) == "up"
     assert measure_gate(arm(None), ROI, cfg).stripe <= cfg.stripe_down_max
+    tr = GateTracker(cfg)
+    tr.update(0.0, r)
+    assert tr.state()["stripe"] == round(r.stripe, 2)  # the panel and the trace show it
 
 
 def test_measure_gate_unknown_at_night_even_with_a_lit_box():
@@ -104,12 +107,46 @@ def test_gate_tracker_follows_the_arm_down_and_up():
     assert 20 < changes[1][0] <= 24
 
 
+def test_gate_goes_back_to_down_after_readings_that_cant_tell():
+    """11:13 clip, gate_2 at 472 s: sun and workers gave in-between readings for a while."""
+    from wth_edge.detectors.gate import GateReading
+
+    cfg = cfgmod.GateDetectorSection()
+    tr = GateTracker(cfg)
+    seq = [(GateReading(0.9, False, stripe=0.8), 50), (GateReading(0.1, False, stripe=0.1), 50),
+           (GateReading(0.4, False, stripe=0.2), 100), (GateReading(0.1, False, stripe=0.1), 50)]
+    t, seen = 0.0, []
+    for reading, n in seq:
+        for _ in range(n):
+            if (c := tr.update(t, reading)):
+                seen.append(c)
+            t += 0.2
+    assert seen == ["up", "down", "unknown", "down"]
+
+
 def test_gate_tracker_unknown_in_the_dark():
     cfg = cfgmod.GateDetectorSection()
     tr = GateTracker(cfg)
     night = measure_gate(arm(90, light=0.15), ROI, cfg)
     for t in range(30):
         tr.update(float(t), night)
+    assert tr.position == "unknown"
+
+
+def test_a_few_readings_dont_move_the_tracker_and_an_arm_never_seen_up_cant_go_down():
+    """Night of Nov 10: headlights lit a box for a second or two; the arm stayed invisible,
+    and those few "down" readings were the only ones that could tell."""
+    from wth_edge.detectors.gate import GateReading
+
+    cfg = cfgmod.GateDetectorSection()
+    tr = GateTracker(cfg)
+    for i in range(300):
+        glare = 100 <= i < 107
+        tr.update(i * 0.2, GateReading(0.0, not glare, stripe=0.1))
+    assert tr.position == "unknown"
+    tr = GateTracker(cfg)
+    for i in range(100):
+        tr.update(i * 0.2, GateReading(0.0, False, stripe=0.1))
     assert tr.position == "unknown"
 
 

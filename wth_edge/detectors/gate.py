@@ -137,7 +137,11 @@ def _swing(frame: np.ndarray, px: float, py: float, length: float, cfg, reading:
 
 
 class GateTracker:
-    """Majority of the up/down readings over ``smooth_s``, held ``hold_s`` before it changes."""
+    """Majority of the up/down readings over ``smooth_s``, held ``hold_s`` before it changes.
+
+    Two guards against a few stray readings: the readings that say up or down must be at
+    least half of the window, and an arm only goes down after it was seen up (it can't
+    vanish without swinging; at night it is never seen up, so it never reads down)."""
 
     def __init__(self, cfg) -> None:
         self.cfg = cfg
@@ -149,11 +153,13 @@ class GateTracker:
         self._candidate: str | None = None
         self._candidate_since = 0.0
         self.share: float | None = None
+        self.stripe: float | None = None
         self.dark = False
         self.pivot: tuple[float, float] | None = None
         self.length = 0.0
         self.aspect = 16 / 9
         self._t: float | None = None
+        self._was_up = False
 
     def update(self, t: float, reading: GateReading | None) -> str | None:
         """Feed one reading. Returns the new position when it changes."""
@@ -164,7 +170,7 @@ class GateTracker:
         while self._seen and t - self._seen[0][0] > cfg.smooth_s:
             self._seen.popleft()
         if reading is not None:
-            self.share, self.dark = reading.share, reading.dark
+            self.share, self.stripe, self.dark = reading.share, reading.stripe, reading.dark
             if reading.pivot is not None:
                 self.pivot, self.length, self.aspect = reading.pivot, reading.length, reading.aspect
             if reading.angle_deg is not None:
@@ -173,14 +179,18 @@ class GateTracker:
             self._angles.popleft()
         if pos is not None:
             self._last_found = t
+        if reading is None or reading.dark:
+            self._was_up = False
         if self._last_found is None or t - self._last_found > cfg.lost_s:
             target = "unknown"
         else:
             ups = sum(1 for _, r in self._seen if r == "up")
             downs = sum(1 for _, r in self._seen if r == "down")
-            if not ups and not downs:
-                return None  # a short gap: keep what we had
+            if 2 * (ups + downs) < len(self._seen):
+                return None  # too few readings that can tell: keep what we had
             target = "up" if ups >= downs else "down"
+            if target == "down" and not self._was_up:
+                return None
         if target == self.position:
             self._candidate = None
             return None
@@ -188,6 +198,9 @@ class GateTracker:
             self._candidate, self._candidate_since = target, t
         if target == "unknown" or self.since is None or t - self._candidate_since >= cfg.hold_s:
             self.position, self.since, self._candidate = target, t, None
+            # "Seen up" survives a spell of readings that can't tell (sun, people in the
+            # box); darkness ends it, below.
+            self._was_up = self._was_up or target == "up"
             return target
         return None
 
@@ -219,7 +232,8 @@ class GateTracker:
     def state(self) -> dict[str, Any]:
         angle = self.angle
         return {"position": self.position, "confidence": self.confidence, "since": self.since,
-                "share": None if self.share is None else round(self.share, 2), "dark": self.dark,
+                "share": None if self.share is None else round(self.share, 2),
+                "stripe": None if self.stripe is None else round(self.stripe, 2), "dark": self.dark,
                 "angle_deg": None if angle is None else round(angle), "line": self.line()}
 
 
