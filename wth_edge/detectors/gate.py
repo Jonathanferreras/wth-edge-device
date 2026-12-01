@@ -149,6 +149,7 @@ class GateTracker:
         self._candidate: str | None = None
         self._candidate_since = 0.0
         self.share: float | None = None
+        self.stripe: float | None = None
         self.dark = False
         self.pivot: tuple[float, float] | None = None
         self.length = 0.0
@@ -164,7 +165,7 @@ class GateTracker:
         while self._seen and t - self._seen[0][0] > cfg.smooth_s:
             self._seen.popleft()
         if reading is not None:
-            self.share, self.dark = reading.share, reading.dark
+            self.share, self.stripe, self.dark = reading.share, reading.stripe, reading.dark
             if reading.pivot is not None:
                 self.pivot, self.length, self.aspect = reading.pivot, reading.length, reading.aspect
             if reading.angle_deg is not None:
@@ -219,7 +220,8 @@ class GateTracker:
     def state(self) -> dict[str, Any]:
         angle = self.angle
         return {"position": self.position, "confidence": self.confidence, "since": self.since,
-                "share": None if self.share is None else round(self.share, 2), "dark": self.dark,
+                "share": None if self.share is None else round(self.share, 2),
+                "stripe": None if self.stripe is None else round(self.stripe, 2), "dark": self.dark,
                 "angle_deg": None if angle is None else round(angle), "line": self.line()}
 
 

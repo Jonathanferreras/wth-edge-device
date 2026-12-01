@@ -56,6 +56,9 @@ def test_measure_gate_pale_arm_reads_up_by_its_stripe():
     r = measure_gate(img, ROI, cfg)
     assert r.share <= cfg.down_max and r.stripe >= cfg.stripe_up_min and r.position(cfg) == "up"
     assert measure_gate(arm(None), ROI, cfg).stripe <= cfg.stripe_down_max
+    tr = GateTracker(cfg)
+    tr.update(0.0, r)
+    assert tr.state()["stripe"] == round(r.stripe, 2)  # the panel and the trace show it
 
 
 def test_measure_gate_unknown_at_night_even_with_a_lit_box():
