@@ -175,7 +175,7 @@ class Device:
                 self._update(telemetry=tel, web_url=web_url)
                 if time.time() - last_publish >= pcfg.interval_s:
                     try:
-                        self.publisher.publish_telemetry(self.config.device.id, tel)
+                        self.publisher.publish_telemetry(self.config.device.id, {**tel, "screen": self._web_screen()})
                     except Exception:
                         self.publisher.ok = False
                         log.exception("publisher %s failed", self.publisher.name)
@@ -183,6 +183,14 @@ class Device:
             except Exception:
                 log.exception("telemetry failed")
             self.stop_event.wait(min(tcfg.interval_s, pcfg.interval_s))
+
+    def _web_screen(self) -> dict[str, Any]:
+        """The screen's weather, recording dot and night, so the web dashboard can draw it too."""
+        from .display.art.live import web_screen
+
+        with self._lock:
+            snap = {k: copy.deepcopy(self._state.get(k)) for k in ("status", "recording", "weather")}
+        return web_screen(snap, tuple(self.config.display.night_hours), self.config.ui.temperature_unit)
 
     def _housekeeping_loop(self) -> None:
         while not self.stop_event.is_set():
