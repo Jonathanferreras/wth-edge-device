@@ -322,7 +322,7 @@ the website follows the camera. What it writes:
 | `bridgeState/current` | A new position at once; a new traffic level once it has held 60 s (`traffic_hold_s`); the unchanged state every 10 min (`heartbeat_s`) | The website fields with `sourceType: "device"`, `sourceId` = the device id, server `updatedAt` |
 | `events/{id}` | Each change of position or traffic | The same shape the admin form writes |
 | `deviceEvents/{id}` | Phase changes and boat crossings | The state machine event |
-| `devices/{id}` | Every `interval_s` (300 in the Pi profiles) | Telemetry and a server `lastSeenAt` |
+| `devices/{id}` | Every `interval_s` (300 in the Pi profiles) | Telemetry, a server `lastSeenAt`, and `telemetry.screen` (status, recording, weather, quiet hours, temperature unit) so the dashboard can draw the same animation as the round screen (`web_screen()` in `display/art/live.py`) |
 
 Confidences and the wait countdown never cause a write on their own (the website counts down
 from `startedAt` itself), because every write to `bridgeState/current` also costs one read

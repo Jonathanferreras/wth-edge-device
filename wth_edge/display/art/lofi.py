@@ -7,6 +7,10 @@ a patrol car on the right; Eugene (a plain mallard) drifts in the canal on the l
 ``draw(t, st)`` returns one frame. ``st`` holds the look (see ``DEFAULT``); the live screen
 derives it from the device state in ``live.py``, the bundled GIFs use fixed values. Every
 light comes from the left, so each shape has a lit edge and a shadow face.
+
+The web app's admin dashboard draws the same scene from a TypeScript port of ``lofi.py``,
+``kit.py`` and this file (watch-the-hutch-web, ``src/features/device-screen/screen-art``) that
+matches it pixel for pixel. Change one, change the other.
 """
 
 from __future__ import annotations

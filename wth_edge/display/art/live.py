@@ -17,6 +17,10 @@ What each piece of telemetry looks like:
 * night              both ducks sleep (unless something is happening) and the city dims
 
 ``LiveScene.frame`` is called about ``fps`` times a second by the display service.
+
+The web app's admin dashboard draws the same scene from a TypeScript port of ``lofi.py``,
+``kit.py`` and this file (watch-the-hutch-web, ``src/features/device-screen/screen-art``) that
+matches it pixel for pixel. Change one, change the other.
 """
 
 from __future__ import annotations
@@ -118,6 +122,23 @@ def weather_look(weather: dict[str, Any] | None) -> dict[str, Any]:
     elif kind == "fog":
         look["fog"] = 0.8
     return look
+
+
+def web_screen(state: dict[str, Any] | None, night_hours: tuple[int, int], temp_unit: str = "F",
+               now: float | None = None) -> dict[str, Any]:
+    """What the web dashboard needs, besides ``bridgeState/current`` and the boat events, to draw this
+    scene: sent as ``telemetry.screen`` in ``devices/{id}``. The web app ports ``lofi.py`` and this
+    file, so the dashboard shows the same animation as the round screen."""
+    st = state or {}
+    weather = st.get("weather") or {}
+    return {
+        "status": st.get("status"),
+        "recording": bool((st.get("recording") or {}).get("recording")),
+        "weather": {k: weather.get(k) for k in ("ok", "kind", "precipitation_mm", "visibility_m", "lowvis_below_m")}
+        if weather else None,
+        "quiet_hours": _is_night(time.time() if now is None else now, tuple(night_hours)),
+        "temperature_unit": temp_unit.upper(),
+    }
 
 
 class LiveScene:
