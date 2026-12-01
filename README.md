@@ -67,17 +67,49 @@ Profiles today:
 
 `wth-edge run` watches the boxes in the live view about 5 times a second:
 
-- **Leaves** (`bridge` = the near leaf, `far_leaf` = the far one): the longest straight
-  edge in each box (Canny + Hough, ported from the old `bridge.py`) gives the leaf angle,
-  0° flat to 90° upright. A 3 s median and a 2 s hold turn it into `closed` / `opening` /
-  `open` / `closing` / `unknown` per leaf. The leaves lift one at a time, far leaf first,
-  so the far box is the earlier signal. Both read the full-resolution greyscale frame.
+- **Leaves** (`bridge` = the near leaf, `far_leaf` = the far one): a straight edge in each
+  box (Canny + Hough, ported from the old `bridge.py`) gives the leaf angle, 0° flat to 90°
+  upright. A 3 s median and a 2 s hold turn it into `closed` / `opening` / `open` /
+  `closing` / `unknown` per leaf. The leaves lift one at a time, far leaf first, so the far
+  box is the earlier signal. Both read the full-resolution greyscale frame. Which edge
+  counts took a week of clips to get right (`[bridge_detector]`):
+  - A steep line is a leaf only if most of its length lies on edges that run the same way
+    (`line_support`). Hough joins scattered edge pixels in the trees into "lines" at any
+    angle; those score under 0.45, a leaf's edge 0.8 to 1.
+  - Each box keeps a slow reference of the edges that are always in it, by direction
+    (`StaticEdges`: an hour's memory, two minutes' while cars cross in both directions,
+    which proves the bridge is down). A steep line lying on those is furniture: at night a
+    lit lamp post in the far box read as a leaf raised to 90°, a few hundred times a
+    night. The reference needs 5 s after a start, and the leaves give no reading until then.
+  - A steep line that passes both tests wins over a longer flat one, so a raised leaf's
+    flat top edge, or the horizon behind it, no longer flips the reading to 0°.
+  - A line at 82° or more (`upright_deg`) only counts once the box has seen the leaf
+    leaning. A leaf leans on its way up; a post that a cloud shadow has just made visible,
+    before the reference knows it, is upright from the first frame.
+  - A line that points at a barrier arm's pivot (the bottom middle of its `gate_*` box)
+    and ends within the arm's reach is the arm. Swinging up, it leans like a leaf.
+  - In the dark a raised leaf is a faint silhouette, so the edge thresholds come down with
+    the box's median gradient (`dim_gradient`, `dim_scale_min`), to a quarter at night.
+  - With no leaf line, the box reads `closed` only while its usual scene is in view
+    (`closed_seen_min`). A raised leaf hides it, also when the leaf itself is too dim to
+    give a line, and the box then has no reading (`unknown` after 10 s) instead of `closed`.
+- **Barrier arms** (`gate_1` … `gate_4`, one box drawn around each raised arm): the arms
+  are yellow-orange, so each box reads the share of its rows holding arm-coloured pixels
+  (`[gate_detector]` hue, saturation and value bounds): 0.7 or more is `up`, 0.3 or less
+  is `down` (only the housing is left at the bottom). Edges were tried first and failed:
+  with the arm gone, the trees behind the box gave long vertical lines. A dark box is
+  `unknown`. For the overlay, each arm's angle is the direction from its base (the bottom
+  middle of the box) with the most arm pixels, scanned only on the side the arm swings to
+  (`[site] gate_swing`), and the panel draws a box along it that swings with the arm. It
+  stops drawing an arm a few seconds after it is down, when the angle can't be read. The arms are combined by a vote weighted by how steady each arm
+  reads. Measured in every stage.
 - **Traffic** (`northbound`, `southbound`, `deck`): two cheap measures on the preview
   frame per box. *Flow* is how much of the box changed since the last frame (cars moving);
   *fill* is how much differs from a slowly learned background (cars present, moving or
   not). Each lane gets the web app's level: `light` / `moderate` / `heavy` from the fill
   while traffic moves, `standstill` when the lane is filled and nothing moves for 8 s. The
-  deck only reports clear or busy. The panel shows live flow and fill per lane so the
+  deck only reports clear or busy: clear when both lanes are at a standstill, or when no
+  car has crossed it (no movement, no moving car box) for 5 s (`deck_clear_s`). The panel shows live flow and fill per lane so the
   thresholds in `[traffic_detector]` can be tuned on the real view.
 - **Boats** (`boat`, plus `boat_near` for the river close to the camera; each box has its
   own motion gate; the model runs on the boxes that just moved or hold the crossing, and
@@ -86,8 +118,10 @@ Profiles today:
   background subtraction in the boat boxes wakes YOLOv8s (`models/yolov8s.onnx`,
   COCO class `boat`, run through OpenCV, no PyTorch). The model also runs every 2 s when
   nothing moves, because a slow tug blends into the background. Two hits start a
-  crossing; the direction locks once the boat has moved 3% of the frame width; the
-  crossing ends 20 s after the last hit.
+  crossing, one of them at 0.4 or better (`start_confidence`; weaker hits only keep one
+  going), and boxes under 14 px across are ignored (`min_box_px`: a mooring buoy scored up
+  to 0.63 as a boat for ten minutes). The direction locks once the boat has moved 3% of
+  the frame width; the crossing ends 20 s after the last hit.
 - **AIS** (optional, `[ais] enabled = true`): vessel positions from aisstream.io for a
   1-mile box around the bridge (`site.bridge_lat` / `bridge_lon`, key in
   `WTH_AISSTREAM_KEY`). Each vessel gets its side of the bridge, whether it is closing on
@@ -112,9 +146,19 @@ traffic --(no lane moving 15 s)--> watch --(a leaf moving or up)--> track
    to `track`. Cars moving again, or 30 s without leaf movement, goes back to `traffic`,
    so a red light or a crash bounces between the two. A boat (camera or AIS) keeps the
    watch going until 2 minutes after the last sighting.
+   A leaf reading only counts while no car is moving.
 3. **track**: the bridge is moving. Leaves every frame and the boat model at its full
    rate, so the boat's path is followed while it is in view. All leaves flat for 15 s goes
    back to `watch`, and from there cars moving goes back to `traffic`.
+
+Traffic flowing in both directions for 5 s ends `track` whatever the leaves read: a pole
+in a leaf box can look like a raised leaf, but cars can't cross an open bridge. The opening
+state machine follows the same rule: a leaf reading never starts an opening while either
+direction flows, and both directions flowing ends one (after 10 s, or after a minute,
+`leaf_override_s`, if a leaf still reads raised: at night glare reads as flow more often
+than a leaf reading is wrong).
+While the state machine has the bridge up, `watch` does not time out, so the leaves are
+still being looked at when they come down.
 
 Without lane boxes there is nothing to gate on, so the pipeline stays in `watch`/`track`.
 In `traffic` the leaves are not measured; their state reads `closed` with `assumed: true`,
@@ -139,9 +183,18 @@ flowing -> gates_down -> lifting -> raised -> lowering -> releasing -> flowing
   neither for 3 minutes, or traffic moving again, it was an accident or a light and the
   phase goes back to `flowing`. A boat on its own never starts an opening: most boats in
   the old dataset pass under the closed bridge.
+  The barrier arms, where they can be read, decide it: arms down with the deck clear is
+  `gates_down` within 3 s (20 s if traffic isn't yet at a standstill) and stays until a
+  lift or the arms go up. Arms up means traffic may pass: no `gates_down` for stopped
+  traffic, no opening from a leaf reading (a lamp post in a leaf box at night), and an
+  opening in progress goes to `releasing`.
 - `lifting` / `lowering` follow the leaf trackers; `raised` needs every visible leaf up and
   steady. A tug often passes while the near leaf is still rising, so `lifting` straight to
-  `lowering` is normal.
+  `lowering` is normal. The opening ends when every leaf box reads `closed`: one box
+  showing the deck while the other can't be read (dark) is not enough.
+  With no leaf box readable for 45 s (`leaves_lost_s`) the bridge is taken to be down: a
+  raised leaf gives a line every few seconds even at night, and what hides the view then
+  is the released queue's headlights.
 - `releasing`: leaves flat, the queue clearing (`heavy` for a minute); `flowing` after 10 s
   of movement.
 - `unknown` after 30 s with no readable signal.
@@ -169,7 +222,7 @@ deck, phase, the boat box and direction, the nearest AIS vessel, once a second, 
 event), to use as draft labels. Events also go to the publisher.
 
 Settings: `[detectors]`, `[bridge_detector]`, `[traffic_detector]`, `[boat_detector]`,
-`[opening]`, `[ais]`, `[weather]`, `[autorecord]` (see `wth_edge/config.py` for every knob).
+`[opening]`, `[ais]`, `[weather]`, `[autorecord]`, `[tune]` (see `wth_edge/config.py` for every knob).
 
 ### Checking the detectors against recorded clips
 
@@ -191,6 +244,73 @@ old camera was zoomed differently. The state machine stays in `flowing` on every
 (no false gates-down), but the old clips are too short to learn a lane's background, so
 the traffic levels there are only indicative. Clips recorded by v2 carry their own ROIs in
 `clip.json`, so `eval` on those is the real benchmark.
+
+**On one clip, in the panel:** open a clip and press **Replay with detectors**. The Pi runs
+the clip through the same `Pipeline` in the background (every detector on every frame, the
+stages off, nothing published) and saves the trace next to the clip (`<id>.trace`,
+deleted with it; `wth_edge/trace.py`). The player then draws what the detectors read over
+the video in step with it: the boxes, the leaf lines and angles, the barrier arms swinging
+with their angle and colour share, each lane's level, flow and fill, the cars (white
+moving, orange stopped) and boats, and the phase. Under the video a timeline has a strip
+per signal and a tick per event; click or drag it to jump. A 10-minute clip takes a few
+minutes. One clip at a time.
+
+### Self-tuning
+
+The **Self-tune** switch on the panel runs the loop `wth_edge/tune/` implements: record,
+check what the detector said against what was really there, tune, report, delete the video.
+
+1. **Record** for the time picked next to the switch (1 hour by default, `[tune] duration_s`)
+   in 5-minute chunks (`chunk_s`), as ordinary clips with trigger `tune`. The live detector
+   runs as usual and logs its readings into each chunk. Auto-recording stands aside.
+2. **Review**, while the next chunk records, at low priority:
+   - the reference pass runs the YOLO model over the lanes 2 times a second and the river
+     every 2 s, and counts cars per direction and boat crossings;
+   - every 15 s, and wherever the detector's reading changed, it saves two frames 2 s apart
+     with the boxes drawn on. Claude labels each lane (empty, moving, stopped, and how
+     full), the deck (clear or cars), the leaves (down or raised) and boats.
+3. **Tune.** It scores the detector's log against the labels, fits `flow_min`,
+   `present_min`, `moderate_min`, `heavy_min`, `deck_clear_max` and the leaf angles to them
+   (at most halving or doubling a value per round), and replays the recording with the old
+   and the new settings. New settings are kept only if the replay improves by `min_gain`.
+   They apply at once and go to `<data_dir>/tuning.toml`; **Reset tuning** on the panel (or
+   deleting that file and restarting) undoes them.
+4. **Report** under **Self-tune reports**: cars each way, boats (reference vs detector),
+   openings, standstills, accuracy per signal, the settings changed, and the frames where
+   the detector and Claude disagreed. The recorded video is then deleted
+   (`keep_footage = true` keeps it); only those frames stay.
+
+While accuracy is under `target_accuracy` (90%) and the last round's changes helped, it
+records another round, up to `max_rounds` (3). Turning the switch off while recording
+ends the recording and still analyses what was recorded; turning it off during the
+analysis abandons it. A restart mid-round marks the round interrupted and deletes its video.
+
+Why 5-minute chunks: each one is reviewed while the next records, so the report is ready
+soon after the hour; a crash loses at most 5 minutes; and the replay stitches the chunks
+back into one timeline, so an opening across a chunk boundary still reads as one.
+
+**Who reviews:** Claude Code on the Pi, logged in as you. The service can't use your login
+(it runs as `wth`), so the two meet in a queue folder, `/var/lib/wth/tune/queue`: the
+service drops each chunk's frame pairs there, and `wth-tune-review.timer` runs
+`wth-edge tune-review` as you every 2 minutes. That runs `claude -p` on 12 moments at a time
+(it reads the frames with its Read tool and answers in a fixed JSON shape) and writes the
+labels back. install.sh sets the timer up for the user who ran `sudo` (`--review-user NAME`
+for another) and adds that user to group `wth`. Claude Code has to be installed and logged
+in for that user (`claude` once in a terminal). It counts against your Claude plan's usage:
+an hour is up to 360 moments, about 30 runs. If the plan's limit is hit, the rest waits for
+the next run; after `review_wait_s` (3 h) the round goes on with what was labelled.
+The panel says whether the timer is alive. To check by hand:
+
+```sh
+systemctl list-timers wth-tune-review.timer
+journalctl -u wth-tune-review.service --since "1 hour ago"
+wth-edge tune-review        # one run now, as yourself
+```
+
+`[tune] reviewer = "api"` uses the Anthropic API from the service instead (needs
+`ANTHROPIC_API_KEY` in `/etc/wth/secrets.env` and `sudo /opt/wth-edge/.venv/bin/pip install anthropic`, billed per token); `"none"` records, counts
+and reports without tuning. Self-tuning needs recording to be on and about 2 GB free for an
+hour of video.
 
 ## Publishing to Firestore
 
@@ -262,7 +382,19 @@ below 20%, the oldest clips that aren't kept are deleted. Settings live in `[rec
 
 **Adjust boxes** in the live view lets you drag every box (move or resize from a corner)
 and saves them to `rois.toml` on the Pi. The boxes are `bridge` (near leaf), `far_leaf`,
-`boat`, `northbound` and `southbound` (the approach lanes up to their gates), and `deck`.
+`boat`, `northbound` and `southbound` (the approach lanes up to their gates), `deck`, and
+`gate_1` … `gate_4` (the barrier arms; draw each box tight around the arm standing up).
+
+Above the feed there's a tab for every box in the site config (new boxes show up on their
+own). A box's tab shows that box zoomed in, cut from the full-resolution frame, next to the
+full view with just that box drawn, plus what its detector reads right now. The same crop is
+at `/roi/<name>.jpg`, and `stream.mjpg?roi=<name>` streams it.
+
+**Boxes** and **Detections** on the feed toggle separately. Detections are the leaf lines,
+the lane levels, a box around each car the lane detector sees (white moving, amber stopped)
+and the boat (red). Car boxes are blobs of "not road" in the lane and deck boxes rather than
+a car model, so a tight queue can show as one box; tune them in `[traffic_detector]`
+(`vehicle_min_area`, `vehicle_max`, or `vehicle_boxes = false`).
 
 ### Import the old dataset
 

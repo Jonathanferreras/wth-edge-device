@@ -11,6 +11,9 @@ Phases, from the design doc "Bridge opening state machine":
 * ``gates_down``: both directions at a standstill with the deck clear. Stopped traffic
   starts the clock; a boat (camera or AIS) or the leaves confirm it. Without either for
   ``false_alarm_s`` it was an accident or a light, and we go back to ``flowing``.
+  Where the barrier arms are visible (``gate_*`` boxes) they decide it: arms down with the
+  deck clear is gates_down within seconds, and stays so until a lift or the arms go up;
+  arms up means no opening, whatever the traffic or a leaf box reads.
 * ``lifting`` / ``lowering``: a leaf is moving. The leaves lift one at a time (far leaf
   first), so the phase follows the highest leaf for "moving" and needs all visible leaves
   up for ``raised``. A boat often passes while the near leaf is still rising, so
@@ -56,11 +59,15 @@ class Signals:
     southbound_moving: bool | None = None
     deck_clear: bool | None = None
     deck_moving: bool | None = None
+    # The barrier arms together: "up" (traffic may pass), "down", or None (not seen).
+    gates: str | None = None
     # Per visible leaf: angle in degrees, degrees per second, and the leaf tracker's own
     # position (closed / opening / open / closing), which already has a hold time.
     leaf_angles: dict[str, float] = field(default_factory=dict)
     leaf_rates: dict[str, float] = field(default_factory=dict)
     leaf_positions: dict[str, str] = field(default_factory=dict)
+    # Leaf boxes that are being watched but give no reading (too dark, or the view changed).
+    leaves_unread: int = 0
     boat_present: bool = False
     boat_direction: str | None = None   # "e2w" / "w2e"
     boat_confidence: float = 0.0
@@ -115,6 +122,7 @@ class OpeningMachine:
         self._last_signal: float | None = None
         self._opening: dict[str, Any] | None = None   # the opening in progress
         self._boat_seen_in_opening = False
+        self._leaves_lost_since: float | None = None
         self.boat_direction: str | None = None
         self.boat_source: str | None = None
         self.wait: dict[str, Any] | None = None
@@ -162,10 +170,46 @@ class OpeningMachine:
         """The phase the signals point at, and how long they must hold."""
         cfg = self.cfg
         leaves, _ = self._leaves(s)
+        if leaves == "flat" and s.leaves_unread and self.phase in ("lifting", "raised", "lowering"):
+            # One box shows the deck back, another can't be read: not enough to end an
+            # opening on. (The arms going up, or traffic flowing, still end it.)
+            leaves = None
+        # A raised leaf gives a line every few seconds, even at night. No leaf line for a
+        # good while, with the boxes still unreadable, is the queue's headlights washing
+        # out the view of a bridge that is already down, not a leaf that vanished.
+        if self.phase in ("lifting", "raised", "lowering") and leaves is None:
+            if self._leaves_lost_since is None:
+                self._leaves_lost_since = t
+            elif t - self._leaves_lost_since >= cfg.leaves_lost_s:
+                return "releasing", 0.0
+        else:
+            self._leaves_lost_since = None
         both_still = s.northbound == "standstill" and s.southbound == "standstill"
         deck_ok = s.deck_clear is None or s.deck_clear
         either_moving = bool(s.northbound_moving) or bool(s.southbound_moving) or bool(s.deck_moving)
         boat = s.boat_present or s.ais_eta_s is not None
+        gates_up, gates_down = s.gates == "up", s.gates == "down"
+        flowing = [lv not in ("standstill", "unknown") and bool(mv)
+                   for lv, mv in ((s.northbound, s.northbound_moving), (s.southbound, s.southbound_moving))]
+
+        # Cars flowing and the bridge moving can't both be true: the gates stop traffic
+        # before a leaf lifts. Traffic flowing in both directions ends an opening (the leaf
+        # reading was wrong); either direction flowing means a leaf reading can't start one.
+        # While a leaf still reads raised it is the traffic reading that is more often
+        # wrong (glare at night reads as flow), so then it has to hold much longer.
+        leaf_up = leaves in ("up", "mid", "moving_up", "moving_down")
+        override_hold = cfg.leaf_override_s if leaf_up else cfg.release_hold_s
+        if self.phase in ("lifting", "raised", "lowering") and all(flowing):
+            return "flowing", override_hold
+        if self.phase not in ("lifting", "raised", "lowering") and any(flowing):
+            leaves = None
+        # The arms stand up only while traffic may cross, so with the arms up a leaf reading
+        # is a pole or a lamp, not an opening; and the arms going up ends one. Same caution:
+        # the arm boxes sit in front of the raised leaves and can read "up" off them.
+        if gates_up:
+            if self.phase in ("lifting", "raised", "lowering"):
+                return "releasing", override_hold
+            leaves = None
 
         if leaves == "moving_up":
             return "lifting", self.bridge_cfg.hold_s
@@ -175,7 +219,11 @@ class OpeningMachine:
             if leaves == "mid" or leaves == "up":
                 # Leaves already up when we started looking, or a lift we missed.
                 return ("raised" if leaves == "up" else "lifting"), cfg.raised_hold_s
-            if both_still and deck_ok and self.phase != "releasing":
+            if gates_down and deck_ok and self.phase != "releasing":
+                # Arms down and nothing on the span: an opening is coming.
+                return "gates_down", cfg.gates_seen_hold_s if both_still else cfg.gates_down_hold_s
+            if both_still and deck_ok and not gates_up and self.phase != "releasing":
+                # Stopped traffic with the arms up is a jam or a light, not an opening.
                 return "gates_down", cfg.gates_down_hold_s
             if self.phase == "releasing":
                 if either_moving:
@@ -189,9 +237,13 @@ class OpeningMachine:
                 return "raised", cfg.raised_hold_s
             if leaves == "mid":
                 return "lifting", self.bridge_cfg.hold_s
-            if self.since is not None and t - self.since >= cfg.false_alarm_s and not boat and not self._boat_seen_in_opening:
+            if gates_up:
+                # The arms went back up without a lift.
+                return "flowing", cfg.release_hold_s
+            if (self.since is not None and t - self.since >= cfg.false_alarm_s and not boat
+                    and not self._boat_seen_in_opening and not gates_down):
                 return "flowing", 0.0
-            if either_moving and not boat and leaves in (None, "flat"):
+            if either_moving and not boat and not gates_down and leaves in (None, "flat"):
                 # Traffic moving again with nothing else seen: the stop was not for a boat.
                 return "flowing", cfg.release_hold_s
             return "gates_down", 0.0
@@ -272,7 +324,9 @@ class OpeningMachine:
         if self.phase == "gates_down":
             # Stopped traffic alone is "likely"; a boat makes it "high", unless the only
             # approach we could have seen it on is a blind side.
-            if self._boat_seen_in_opening or s.ais_eta_s is not None:
+            if s.gates == "down" and (self._boat_seen_in_opening or s.ais_eta_s is not None):
+                return 0.9
+            if s.gates == "down" or self._boat_seen_in_opening or s.ais_eta_s is not None:
                 return 0.8
             return 0.6
         if self.phase in ("lifting", "raised", "lowering"):

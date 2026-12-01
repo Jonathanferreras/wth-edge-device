@@ -8,7 +8,7 @@ from wth_edge.autorecord import AutoRecorder  # noqa: E402
 from wth_edge.camera import HiRes  # noqa: E402
 from wth_edge.detectors import Pipeline  # noqa: E402
 from wth_edge.detectors.boat import BoatTracker, Sighting  # noqa: E402
-from wth_edge.detectors.bridge import BridgeTracker, measure_angle  # noqa: E402
+from wth_edge.detectors.bridge import BridgeTracker, StaticEdges, leaf_edges, measure_angle  # noqa: E402
 
 
 def leaf(angle_deg, w=1280, h=720):
@@ -35,6 +35,134 @@ def test_measure_angle_lores_frame():
     small = cv2.resize(leaf(60), (640, 360), interpolation=cv2.INTER_AREA)
     r = measure_angle(small, ROI, cfgmod.BridgeDetectorSection())
     assert r is not None and abs(r.angle_deg - 60) < 4
+
+
+def scene(leaf_deg=None, pole=True, deck=True, w=1280, h=720):
+    """A leaf box as the window sees it: the deck's flat edge, a lamp post, maybe a leaf."""
+    img = np.zeros((h, w), np.uint8)
+    if deck:
+        cv2.line(img, (400, 520), (860, 500), 255, 4)
+    if pole:
+        cv2.line(img, (700, 500), (700, 380), 255, 3)
+    if leaf_deg is not None:
+        a = np.radians(leaf_deg)
+        cv2.line(img, (500, 510), (int(500 + 200 * np.cos(a)), int(510 - 200 * np.sin(a))), 255, 4)
+    return img
+
+
+def learned(frames, cfg=None, every=1.0):
+    cfg = cfg or cfgmod.BridgeDetectorSection()
+    static = StaticEdges(cfg)
+    for i, img in enumerate(frames):
+        static.learn(i * every, leaf_edges(img, ROI, cfg))
+    return static, cfg
+
+
+def test_a_lamp_post_in_the_box_is_not_a_leaf():
+    # Before the reference exists the post is the only steep line, and reads as a leaf.
+    cfg = cfgmod.BridgeDetectorSection()
+    assert measure_angle(scene(), ROI, cfg).angle_deg > 80
+    static, cfg = learned([scene()] * 8)
+    assert static.ready
+    r = measure_angle(scene(), ROI, cfg, static)
+    assert r is not None and r.angle_deg < 10          # the deck, not the post
+    r = measure_angle(scene(leaf_deg=60), ROI, cfg, static)
+    assert r is not None and abs(r.angle_deg - 60) < 3  # a leaf in front of it still reads
+
+
+def test_a_steep_leaf_edge_wins_over_a_longer_flat_line():
+    static, cfg = learned([scene(pole=False)] * 8)
+    # The deck line is 460 px, the leaf's edge 200: the longest line would say "flat".
+    r = measure_angle(scene(leaf_deg=80, pole=False), ROI, cfg, static)
+    assert r is not None and abs(r.angle_deg - 80) < 3
+
+
+def test_texture_joined_up_by_hough_is_not_a_leaf():
+    # Dots along a steep line: enough votes for Hough, but not an edge.
+    img = scene(pole=False)
+    for i in range(0, 160, 6):
+        cv2.circle(img, (560 + i // 3, 480 - i), 1, 255, -1)
+    cfg = cfgmod.BridgeDetectorSection(hough_threshold=15)
+    static, cfg = learned([scene(pole=False)] * 8, cfg)
+    r = measure_angle(img, ROI, cfg, static)
+    assert r is not None and r.angle_deg < 10
+
+
+def test_flat_line_is_not_closed_when_the_usual_scene_is_gone():
+    static, cfg = learned([scene()] * 8)
+    # Deck and post hidden (a raised leaf too dim to give a line), some other flat line in view.
+    img = np.zeros((720, 1280), np.uint8)
+    cv2.line(img, (450, 300), (800, 300), 255, 3)
+    assert measure_angle(img, ROI, cfg, static) is None
+    assert static.still_there(leaf_edges(img, ROI, cfg)) < 0.2
+    assert static.still_there(leaf_edges(scene(), ROI, cfg)) > 0.9
+
+
+def test_the_usual_scene_without_any_flat_line_still_reads_closed():
+    static, cfg = learned([scene(deck=False)] * 8)  # only the post: nothing flat to find
+    r = measure_angle(scene(deck=False), ROI, cfg, static)
+    assert r is not None and r.angle_deg == 0.0 and r.line is None
+    tr = BridgeTracker(cfg)
+    tr.update(0.0, r)
+    assert tr.position == "closed" and tr.state()["line"] is None
+
+
+def test_furniture_is_learned_fast_while_cars_cross():
+    cfg = cfgmod.BridgeDetectorSection()
+    static, _ = learned([scene(pole=False)] * 8, cfg)
+    lamp, t = scene(), 10.0
+    for _ in range(12):  # a minute of traffic with the lamp newly lit
+        static.learn(t, leaf_edges(lamp, ROI, cfg), sure_down=True)
+        t += 5.0
+    assert measure_angle(lamp, ROI, cfg, static).angle_deg < 10
+    # The same minute without cars crossing would not have been enough.
+    static, _ = learned([scene(pole=False)] * 8, cfg)
+    for i in range(12):
+        static.learn(10.0 + 5 * i, leaf_edges(lamp, ROI, cfg))
+    assert measure_angle(lamp, ROI, cfg, static).angle_deg > 80
+
+
+def test_a_faint_leaf_in_the_dark_is_found():
+    # Night: everything a sixteenth as bright. Daylight thresholds see no edge at all.
+    night = lambda **kw: scene(**kw) // 16  # noqa: E731
+    day_only = cfgmod.BridgeDetectorSection(dim_scale_min=1.0)
+    assert measure_angle(night(leaf_deg=70), ROI, day_only) is None
+    static, cfg = learned([night()] * 8)
+    assert measure_angle(night(), ROI, cfg, static).angle_deg < 10
+    r = measure_angle(night(leaf_deg=70), ROI, cfg, static)
+    assert r is not None and abs(r.angle_deg - 70) < 3
+
+
+def test_a_barrier_arm_swinging_up_is_not_a_leaf():
+    static, cfg = learned([scene(pole=False)] * 8)
+    # The arm's pivot is where scene() starts its "leaf" line: (500, 510) in the frame.
+    x1, y1, _, _ = ROI.to_pixels(1280, 720)
+    arm = [(500 - x1, 510 - y1, 210.0)]
+    assert measure_angle(scene(leaf_deg=60, pole=False), ROI, cfg, static, arm).angle_deg < 10
+    # The same line with the pivot somewhere else is a leaf.
+    assert abs(measure_angle(scene(leaf_deg=60, pole=False), ROI, cfg, static, [(40.0, 40.0, 210.0)]).angle_deg - 60) < 3
+
+
+def test_an_opening_does_not_become_furniture_but_a_new_lamp_does():
+    cfg = cfgmod.BridgeDetectorSection()
+    static, _ = learned([scene(pole=False)] * 8, cfg)
+    t, up = 10.0, scene(leaf_deg=80, pole=False)
+    for _ in range(120):  # ten minutes with the leaf up
+        static.learn(t, leaf_edges(up, ROI, cfg))
+        t += 5.0
+    assert abs(measure_angle(up, ROI, cfg, static).angle_deg - 80) < 3
+    lamp = scene()
+    for _ in range(720):  # an hour with a lamp post that wasn't there before
+        static.learn(t, leaf_edges(lamp, ROI, cfg))
+        t += 5.0
+    assert measure_angle(lamp, ROI, cfg, static).angle_deg < 10
+
+
+def test_a_moved_box_starts_the_reference_over():
+    static, cfg = learned([scene()] * 8)
+    other = cfgmod.Roi(x=0.25, y=0.3, w=0.4, h=0.5)
+    static.learn(100.0, leaf_edges(scene(), other, cfg))
+    assert not static.ready
 
 
 def run_bridge(angles, dt=0.2):
@@ -65,6 +193,18 @@ def test_bridge_tracker_ignores_a_blip_and_times_out():
     assert seen == ["closed", "unknown"] and tr.state()["angle_deg"] is None
 
 
+def test_an_upright_line_out_of_nowhere_is_not_a_leaf():
+    # A post that a cloud shadow makes visible: 88 degrees from the first frame.
+    seen, tr = run_bridge([5] * 20 + [88] * 100)
+    assert seen == ["closed", "unknown"] and not tr.leaned
+    # A leaf gets there by leaning first, and is then believed while it stands upright.
+    seen, tr = run_bridge([5] * 20 + list(np.linspace(45, 88, 60)) + [88] * 100)
+    assert seen[0] == "closed" and seen[-1] == "open" and tr.leaned
+    # Down again: the next upright line has to earn it again.
+    seen, tr = run_bridge([5] * 20 + list(np.linspace(45, 88, 60)) + list(np.linspace(88, 5, 60)) + [5] * 20 + [89] * 30)
+    assert seen[-1] == "closed" and not tr.leaned
+
+
 def test_boat_tracker_direction_and_end():
     cfg = cfgmod.BoatDetectorSection()
     tr = BoatTracker(cfg, "WEST", "EAST")
@@ -77,6 +217,20 @@ def test_boat_tracker_direction_and_end():
     assert tr.tick(10.0) == []
     end = tr.tick(5.0 + cfg.gone_s)
     assert end[0]["type"] == "boat_ended" and end[0]["direction"] == "e2w" and not tr.present
+
+
+def test_weak_sightings_cannot_start_a_crossing():
+    cfg = cfgmod.BoatDetectorSection(min_hits=2, gone_s=20, start_confidence=0.4)
+    tr = BoatTracker(cfg)
+    events = []
+    for i in range(30):  # a buoy the model is 0.3 sure about, for a minute
+        events += tr.update(i * 2.0, Sighting((0.90, 0.73, 0.91, 0.75), 0.3, "yolo"))
+    assert events == [] and not tr.present
+    events += tr.update(60.0, Sighting((0.60, 0.7, 0.68, 0.8), 0.55, "yolo"))
+    assert [e["type"] for e in events][:1] == ["boat_started"] and tr.present
+    # Once started, a weak sighting keeps it going.
+    tr.update(75.0, Sighting((0.55, 0.7, 0.63, 0.8), 0.3, "yolo"))
+    assert tr.update(90.0, None) == [] and tr.present
 
 
 def test_motion_only_needs_travel():
@@ -149,6 +303,27 @@ def test_autorecord_waits_after_max_length():
     assert rec.started == ["bridge", "bridge"]
 
 
+def test_autorecord_block_on_gates_lifts_when_leaves_move():
+    rec = FakeRecorder()
+    auto = AutoRecorder(cfgmod.AutoRecordSection(), 1.0, rec)
+    gates = {"bridge": {"position": "closed"}, "boat": {"present": False}, "opening": {"phase": "gates_down"}}
+    auto([], gates, now=0)
+    rec.stop()
+    rec.hold_auto = "x"  # ran out while the arms still read down
+    auto([], gates, now=601)
+    auto([], gates, now=1200)
+    assert rec.started == ["bridge"]
+    auto([], {**gates, "opening": {"phase": "lifting"}}, now=2500)
+    assert rec.started == ["bridge", "bridge"]
+    # A clip that runs out while the bridge is up stays blocked through lowering.
+    rec.stop()
+    rec.hold_auto = "y"
+    auto([], {**gates, "opening": {"phase": "raised"}}, now=3200)
+    auto([], {**gates, "opening": {"phase": "lowering"}}, now=3210)
+    auto([], gates, now=3220)
+    assert rec.started == ["bridge", "bridge"]
+
+
 def test_pipeline_bridge_from_hires_and_overlay_state():
     cfg = cfgmod.from_dict({
         "boat_detector": {"confirm": "motion"},
@@ -156,7 +331,7 @@ def test_pipeline_bridge_from_hires_and_overlay_state():
     })
     pipe = Pipeline(cfg)
     events = []
-    for i in range(20):
+    for i in range(40):  # the first seconds only learn what is always in the box
         g = leaf(5)
         hi = HiRes(cv2.cvtColor(g, cv2.COLOR_GRAY2RGB), "rgb", (1280, 720))
         lores = cv2.resize(hi.rgb(), (640, 360))
@@ -191,7 +366,7 @@ def test_eval_runs_on_a_store(tmp_path):
     with av.open(str(p["video"]), "w") as c:
         s = c.add_stream("mpeg4", rate=10)
         s.width, s.height, s.pix_fmt = 1280, 720, "yuv420p"
-        for _ in range(30):
+        for _ in range(80):  # 8 s: the first five only learn what is always in the box
             img = cv2.cvtColor(leaf(5), cv2.COLOR_GRAY2RGB)
             for pkt in s.encode(av.VideoFrame.from_ndarray(img, format="rgb24")):
                 c.mux(pkt)
@@ -204,3 +379,72 @@ def test_eval_runs_on_a_store(tmp_path):
     summary = run_eval(cfg, tmp_path, site=None, out=out)
     assert summary["boat_clips"] == 1 and summary["boat_found"] == 0
     assert '"closed"' in out.read_text()
+
+
+def test_lane_watcher_boxes_cars():
+    from wth_edge.config import Roi, TrafficDetectorSection
+    from wth_edge.detectors.traffic import LaneWatcher
+
+    w = LaneWatcher(TrafficDetectorSection())
+    roi = Roi(0.5, 0.5, 0.25, 0.25)  # 80 x 45 px of a 320 x 180 frame
+    road = np.full((180, 320), 90, dtype=np.uint8)
+    assert w.update(road, roi) is None and w.vehicles == []
+    w.update(road, roi)
+    assert w.vehicles == []
+    car = road.copy()
+    car[100:110, 170:185] = 220  # one car, inside the lane box
+    car[120:128, 210:220] = 20   # another
+    w.update(car, roi)
+    assert len(w.vehicles) == 2 and all(v.moving for v in w.vehicles)
+    x1, y1, x2, y2 = w.vehicles[0].box
+    assert abs(x1 - 170 / 320) < 0.02 and abs(y1 - 100 / 180) < 0.02 and abs(x2 - 185 / 320) < 0.02 and abs(y2 - 110 / 180) < 0.02
+    w.update(car, roi)  # parked: still there, no longer moving
+    assert len(w.vehicles) == 2 and not any(v.moving for v in w.vehicles)
+
+
+# ---------------- deck clear
+
+
+def _deck():
+    from wth_edge.detectors.traffic import DeckTracker
+    return DeckTracker(cfgmod.TrafficDetectorSection(deck_clear_s=5, flow_min=0.003, deck_clear_max=0.03))
+
+
+def test_deck_is_busy_while_cars_pass_even_with_a_low_average_fill():
+    from wth_edge.detectors.traffic import LaneReading, Vehicle
+
+    deck = _deck()
+    car = [Vehicle((0.2, 0.6, 0.22, 0.62), True)]
+    for i in range(60):  # a car through every 2 s; the window fill stays tiny
+        passing = i % 10 == 0
+        deck.update(i * 0.2, LaneReading(0.02 if passing else 0.0, 0.05 if passing else 0.0), car if passing else [])
+        assert deck.clear is False or i < 1
+    assert deck.fill < 0.03  # the old rule would have called this clear
+
+
+def test_deck_clears_after_no_car_for_deck_clear_s():
+    from wth_edge.detectors.traffic import LaneReading, Vehicle
+
+    deck = _deck()
+    deck.update(0.0, LaneReading(0.02, 0.05), [Vehicle((0.2, 0.6, 0.22, 0.62), True)])
+    t = 0.0
+    while t < 4.8:
+        t += 0.2
+        deck.update(t, LaneReading(0.0, 0.0), [])
+    assert deck.clear is False
+    for _ in range(2):
+        t += 0.2
+        deck.update(t, LaneReading(0.0, 0.0), [])
+    # The window still holds the car's fill (6 s); clear once that has gone too.
+    while deck.fill >= 0.03 or t < 7:
+        t += 0.2
+        deck.update(t, LaneReading(0.0, 0.0), [])
+    assert deck.clear is True
+
+
+def test_deck_is_clear_when_both_lanes_stand_still():
+    from wth_edge.detectors.traffic import LaneReading, Vehicle
+
+    deck = _deck()
+    deck.update(0.0, LaneReading(0.02, 0.2), [Vehicle((0.2, 0.6, 0.22, 0.62), True)], lanes_standstill=True)
+    assert deck.clear is True and deck.state()["lanes_standstill"] is True

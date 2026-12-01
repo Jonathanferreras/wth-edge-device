@@ -9,6 +9,8 @@
 
 [site]
 name = "default"
+# Which way each barrier arm swings down on screen (seen on 20261110T161325Z).
+gate_swing = { gate_1 = "right", gate_2 = "left", gate_3 = "right", gate_4 = "left" }
 left_is = "WEST"
 right_is = "EAST"
 # Approaches the camera can see a boat on. The west approach is mostly hidden from this window.
@@ -66,3 +68,28 @@ x = 0.24
 y = 0.42
 w = 0.10
 h = 0.18
+
+# The barrier arms, left to right, each box around the arm standing up. Up lets traffic
+# through; the arms come down before the bridge opens. Marked by hand on clip
+# 20261109T183046Z (Nov 10 2026); gate_1 and gate_2 tightened to the arm's column on
+# 20261110T161325Z, so sunlit grass and road stay out.
+# gate_1 (x 0.010, y 0.590, w 0.022, h 0.102) is left out: it stood up through the Nov 17
+# and Nov 18 afternoon openings while the other three were down, so it can't vote.
+
+[site.rois.gate_2]
+x = 0.163
+y = 0.600
+w = 0.011
+h = 0.141
+
+[site.rois.gate_3]
+x = 0.174
+y = 0.558
+w = 0.013
+h = 0.107
+
+[site.rois.gate_4]
+x = 0.275
+y = 0.561
+w = 0.015
+h = 0.107

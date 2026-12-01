@@ -169,6 +169,10 @@ class BridgeDetectorSection:
     canny_low: int = 40
     canny_high: int = 165
     hough_threshold: int = 40
+    # The Canny thresholds are for daylight. They scale down with the box's median gradient
+    # (about 35 by day, 8 at night) below dim_gradient, to no less than dim_scale_min.
+    dim_gradient: float = 30.0
+    dim_scale_min: float = 0.25
     # Median of the angles over this window, to ride out a missed frame.
     smooth_s: float = 3.0
     # A new position must hold this long before it is reported.
@@ -177,6 +181,108 @@ class BridgeDetectorSection:
     min_rate_deg_s: float = 1.0
     # No line for this long -> "unknown".
     lost_s: float = 10.0
+    # A line at this angle or more only counts once the leaf has been seen leaning (between
+    # closed_max_deg and this) since the box last read closed. Leaves reach 85 to 89 but are
+    # first seen at 45 to 78; posts and raised barrier arms stand at 87 to 90 from the start.
+    upright_deg: float = 82.0
+    # A steep line (above closed_max_deg) must be this long to be a leaf. Longer than
+    # min_line_px: a raised leaf's edge runs the height of the box, a truck's side doesn't.
+    steep_min_px: int = 50
+    # ...and this share of it must lie on edges that run its way. Hough joins up scattered
+    # edge pixels (trees), so a "line" through texture scores under 0.45; a leaf's edge 0.8 to 1.
+    line_support: float = 0.75
+    # Static edges: the furniture in the leaf box (lamp posts, poles), learned from the box
+    # itself, so a steep line lying on it is not read as a leaf. See StaticEdges.
+    static_enabled: bool = True
+    # The reference is kept on a more sensitive edge map (the Canny thresholds times this),
+    # so a faint post that only sometimes makes the usual map is still known.
+    static_canny_scale: float = 0.5
+    # Fold an edge map into the reference this often...
+    static_every_s: float = 5.0
+    # ...with this time constant. Much longer than an opening, so a raised leaf never
+    # becomes furniture.
+    static_tau_s: float = 3600.0
+    # While cars cross in both directions the bridge is certainly down, and the reference
+    # follows the scene with this much shorter time constant (sun and cloud, lamps at dusk).
+    static_fast_tau_s: float = 120.0
+    # The reference is used once it holds this many samples, taken a second apart after a
+    # start (a plain mean until then). Until then the leaves give no reading.
+    static_warmup: int = 6
+    # An edge is furniture when it was there for this share of the (weighted) time. Low: a
+    # post that only shows in sunshine is still a post.
+    static_share: float = 0.3
+    # A line is furniture when this share of it lies on static edges that run its way. A
+    # leaf's edge crossing trees scores up to 0.6, a post 0.8 to 1.
+    static_line_share: float = 0.7
+    # The "usual scene" is the edges that were there for this share of the time, and a flat
+    # line reads "closed" only while closed_seen_min of them are in view. A raised leaf
+    # hides them (and the deck's own edges are gone): 0.3 to 0.6 in view against 0.7 to 1
+    # with the bridge down. Below, a frame without a leaf line gives no reading at all.
+    usual_share: float = 0.6
+    closed_seen_min: float = 0.65
+
+
+@dataclass
+class GateDetectorSection:
+    """The barrier arms at the ends of the span, one box per arm (``gate_*`` ROIs).
+
+    An arm standing up lets traffic through; the arms come down before the bridge opens.
+    Each box is drawn around a raised arm. The arms are yellow-orange, so the reading is the
+    share of the box's rows with arm-coloured pixels: most rows with the arm up, only the
+    housing at the bottom with it down. (Edges don't work: with the arm gone the trees
+    behind give long vertical lines.) Colour needs daylight; a dark box reads "unknown".
+    Hue is OpenCV's 0-180 scale.
+    """
+
+    enabled: bool = True
+    # Sunlit grass sits at hue 5-7, the arms at 14-15.
+    hue_min: int = 10
+    hue_max: int = 35
+    sat_min: int = 70
+    val_min: int = 110
+    # Share of the box's rows with arm pixels: "up" at or above, "down" at or below,
+    # in between not counted.
+    up_min: float = 0.7
+    down_max: float = 0.3
+    # A box darker than this (mean grey 0-255) can't show the colour: "unknown".
+    dark_below: float = 40.0
+    # The colour fails in low sun: through the NoIR camera a raised arm in shade reads pale
+    # pink, too dark for val_min (Nov 17/18 afternoons, arms up read "down" for an hour).
+    # So the box is also checked for a bright upright stripe: the share of its rows where
+    # some pixel is at least stripe_delta brighter than the row's median over the box and
+    # one box width either side. A raised arm gives 0.4-0.9, an empty box 0.0-0.3.
+    stripe_delta: float = 40.0
+    # "up" when the stripe share is at least this (or the colour says up); "down" only when
+    # both the colour and the stripe say so.
+    stripe_up_min: float = 0.45
+    stripe_down_max: float = 0.2
+    # At night the arms can't be seen at all (an arm standing up reads the same as an empty
+    # box): with the whole frame's median grey below this, every box reads "unknown".
+    # Night frames sit at 6-16, daylight and dusk at 130+.
+    night_below: float = 60.0
+    # Sunlit raised leaves behind gate_2 / gate_3 are arm-coloured too, but all across the
+    # box and both sides of it, where an arm is one narrow column. The colour counts as
+    # "up" only while the less coloured side (one box width left or right) has at most this
+    # share of the box's own arm-pixel share. Leaves give 0.8-1.3, arms 0.0-0.2 (one side
+    # can hold the next arm).
+    side_ratio_max: float = 0.5
+    # Majority of the readings over this window; a change must hold for hold_s.
+    smooth_s: float = 3.0
+    hold_s: float = 2.0
+    # No reading for this long -> "unknown".
+    lost_s: float = 10.0
+    # The arm's angle for the overlay (90 up, 0 or 180 down): the direction from the arm's
+    # base (bottom middle of its box) with the most arm pixels along it, in steps of this.
+    swing_step_deg: float = 5.0
+    # ...counted only when at least this share of the points along that direction is arm
+    # (the mask is widened a pixel first: a swinging arm is only 1-2 px thick).
+    swing_min_share: float = 0.35
+    # The angle is the median over this window (shorter than smooth_s, so the box keeps up).
+    angle_smooth_s: float = 1.0
+    # Stop drawing an arm this long after it reads down (it reads down mid-swing, once it
+    # leaves its box, and swings for 6-10 s): a lowered arm lies along the road,
+    # foreshortened, and the angle then follows the railing or the kerb.
+    down_line_s: float = 8.0
 
 
 @dataclass
@@ -196,8 +302,14 @@ class BoatDetectorSection:
     # otherwise (slow boats don't register as motion). 0 = only on motion.
     yolo_max_hz: float = 2.0
     yolo_idle_hz: float = 0.5
-    # A crossing needs this many sightings before it counts.
+    # A crossing needs this many sightings before it counts...
     min_hits: int = 2
+    # ...and one of them at least this sure. Weaker sightings (down to ``confidence``) keep
+    # a crossing going but can't start one.
+    start_confidence: float = 0.4
+    # Smallest box that can be a boat: the square root of its area in pixels of a 1280-wide
+    # frame. A mooring buoy 9 pixels across scored up to 0.63 as "boat" for ten minutes.
+    min_box_px: float = 14.0
     # Direction locks once the boat has moved this fraction of the frame width.
     min_travel: float = 0.03
     # The crossing ends after no sighting for this long.
@@ -234,8 +346,16 @@ class TrafficDetectorSection:
     hold_s: float = 3.0
     # Background learning rate per detector frame (small = cars stay "foreground" for minutes).
     background_rate: float = 0.002
-    # Deck fill below this means the deck is clear.
+    # The deck is clear when both lanes are at a standstill, or when its fill is below
+    # deck_clear_max and no car has crossed it (no frame with flow or a moving car blob)
+    # for deck_clear_s.
     deck_clear_max: float = 0.03
+    deck_clear_s: float = 5.0
+    # Boxes around the cars in each lane, for the panel. A blob smaller than this fraction
+    # of its lane box is ignored; at most vehicle_max per box.
+    vehicle_boxes: bool = True
+    vehicle_min_area: float = 0.01
+    vehicle_max: int = 12
 
 
 @dataclass
@@ -275,6 +395,8 @@ class OpeningSection:
     enabled: bool = True
     # Both directions standstill with the deck clear this long -> gates_down.
     gates_down_hold_s: float = 20.0
+    # The same with the barrier arms seen down: the strongest sign an opening is coming.
+    gates_seen_hold_s: float = 3.0
     # gates_down with no lift and no boat for this long -> back to flowing.
     false_alarm_s: float = 180.0
     # Leaf steady and high this long -> raised; flat this long -> releasing.
@@ -282,6 +404,12 @@ class OpeningSection:
     flat_hold_s: float = 3.0
     # Either direction moving again this long -> flowing.
     release_hold_s: float = 10.0
+    # Mid-opening with no leaf box readable for this long -> releasing (the bridge is
+    # taken to be down: see OpeningMachine._target).
+    leaves_lost_s: float = 45.0
+    # Traffic flowing both ways, or the arms up, while a leaf still reads raised: one of
+    # the two is wrong. The leaf reading is believed for this long before traffic wins.
+    leaf_override_s: float = 60.0
     # No usable traffic or leaf signal for this long -> unknown.
     unknown_after_s: float = 30.0
     # Typical phase durations until the device has its own history.
@@ -341,6 +469,53 @@ class AutoRecordSection:
 
 
 @dataclass
+class TuneSection:
+    """Self-tuning: record a while, check what the detector said against what was really
+    there, fit the thresholds and report (see ``wth_edge/tune/``). Started from the panel."""
+
+    # Whether the panel offers it at all.
+    enabled: bool = True
+    # How long one round records, and the length of each recorded chunk.
+    duration_s: float = 3600.0
+    chunk_s: float = 300.0
+    # A reviewed moment every this many seconds, plus every time the detector's reading changes.
+    sample_s: float = 15.0
+    # Each moment is a pair of frames this far apart, so stopped and moving cars differ.
+    pair_gap_s: float = 2.0
+    # At most this many reviewed moments per round (keeps the API bill bounded).
+    max_reviews: int = 360
+    # Who labels the frames: "claude-code" (Claude Code on the Pi, run as you by
+    # wth-tune-review.timer), "api" (the Anthropic API from the service, ANTHROPIC_API_KEY),
+    # or "none" (record, count and report only).
+    reviewer: str = "claude-code"
+    # Claude Code: the command (default: claude on PATH or ~/.local/bin/claude), the model
+    # ("" = Claude Code's default), moments per run, and how long one run may take.
+    claude_command: str = ""
+    claude_code_model: str = ""
+    claude_code_batch: int = 12
+    claude_code_timeout_s: float = 900.0
+    # After the recording ends, wait at most this long for the reviews to come back.
+    review_wait_s: float = 10800.0
+    # The API reviewer's model and effort.
+    model: str = "claude-opus-5-5"
+    effort: str = "low"
+    # The offline reference pass: YOLO over the lanes and the river, this many times a second.
+    ref_fps: float = 2.0
+    ref_boat_fps: float = 0.5
+    ref_confidence: float = 0.3
+    # Keep tuning (another round) until the reviewed accuracy reaches this, for at most max_rounds.
+    target_accuracy: float = 0.9
+    max_rounds: int = 3
+    # New settings are kept only when the replay beats the old ones by at least this much.
+    min_gain: float = 0.02
+    auto_apply: bool = True
+    # Keep the recorded video after the analysis (normally deleted to save space).
+    keep_footage: bool = False
+    # Frames where the detector and the review disagreed, kept with the report.
+    keep_frames: int = 24
+
+
+@dataclass
 class UiSection:
     # How the screen and web panel show temperatures: "F" or "C".
     # Telemetry data itself always stays in Celsius (cpu_temp_c).
@@ -382,6 +557,9 @@ class SiteSection:
     bridge_lat: float = 0.0
     bridge_lon: float = 0.0
     rois: dict[str, Roi] = field(default_factory=dict)
+    # Which way each barrier arm swings down on screen ("left" or "right"), so its angle
+    # isn't taken from a neighbouring arm. Missing = either way.
+    gate_swing: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -398,6 +576,7 @@ class Config:
     recording: RecordingSection = field(default_factory=RecordingSection)
     detectors: DetectorsSection = field(default_factory=DetectorsSection)
     bridge_detector: BridgeDetectorSection = field(default_factory=BridgeDetectorSection)
+    gate_detector: GateDetectorSection = field(default_factory=GateDetectorSection)
     boat_detector: BoatDetectorSection = field(default_factory=BoatDetectorSection)
     traffic_detector: TrafficDetectorSection = field(default_factory=TrafficDetectorSection)
     opening: OpeningSection = field(default_factory=OpeningSection)
@@ -405,9 +584,13 @@ class Config:
     ais: AisSection = field(default_factory=AisSection)
     weather: WeatherSection = field(default_factory=WeatherSection)
     autorecord: AutoRecordSection = field(default_factory=AutoRecordSection)
+    tune: TuneSection = field(default_factory=TuneSection)
     site: SiteSection = field(default_factory=SiteSection)
     # Files that were merged, in order, for `wth-edge doctor` and logs.
     sources: list[str] = field(default_factory=list)
+    # Values the self-tuning loop replaced, as they were before ("section.key": value), so
+    # the panel can undo the tuning without a restart.
+    untuned: dict[str, Any] = field(default_factory=dict)
 
 
 class ConfigError(Exception):
@@ -515,6 +698,16 @@ def load(device_file: Path | str | None = None) -> Config:
         if value and not Path(value).is_absolute():
             setattr(obj, attr, str((base / value).resolve()))
 
+    # Thresholds the self-tuning loop settled on (wth_edge/tune). Delete the file to undo.
+    tuned = tuning_override_path(cfg)
+    if tuned.is_file():
+        try:
+            for dotted, (old, _new) in apply_tuning(cfg, _read_toml(tuned)).items():
+                cfg.untuned.setdefault(dotted, old)
+            cfg.sources.append(str(tuned))
+        except ConfigError as exc:
+            log.error("ignoring %s: %s", tuned, exc)
+
     # Last layer: ROIs adjusted in the web panel, saved where the service may write.
     overrides = roi_override_path(cfg)
     if overrides.is_file():
@@ -547,10 +740,67 @@ def save_roi_overrides(cfg: Config, rois: dict[str, Roi]) -> Path:
     return path
 
 
+TUNING_FILE = "tuning.toml"
+# What the self-tuning loop may change, as (section, key).
+TUNABLE = (
+    ("traffic_detector", "flow_min"),
+    ("traffic_detector", "present_min"),
+    ("traffic_detector", "moderate_min"),
+    ("traffic_detector", "heavy_min"),
+    ("traffic_detector", "deck_clear_max"),
+    ("bridge_detector", "closed_max_deg"),
+    ("bridge_detector", "open_min_deg"),
+)
+
+
+def tuning_override_path(cfg: Config) -> Path:
+    return Path(cfg.paths.data_dir) / TUNING_FILE
+
+
+def apply_tuning(cfg: Config, data: dict[str, Any]) -> dict[str, tuple[Any, Any]]:
+    """Set tuned values on the (live) config in place. Returns {"section.key": (old, new)}.
+    Only keys in TUNABLE are taken; the detectors read these attributes every frame."""
+    changed = {}
+    allowed = set(TUNABLE)
+    for section, values in data.items():
+        if not isinstance(values, dict):
+            continue
+        for key, value in values.items():
+            if (section, key) not in allowed or isinstance(value, bool) or not isinstance(value, (int, float)):
+                log.warning("ignoring tuned value %s.%s", section, key)
+                continue
+            obj = getattr(cfg, section)
+            old = getattr(obj, key)
+            setattr(obj, key, float(value))
+            changed[f"{section}.{key}"] = (old, float(value))
+    return changed
+
+
+def save_tuning(cfg: Config, values: dict[str, float], note: str = "") -> Path:
+    """Write the tuned values (merged with what the file already holds)."""
+    path = tuning_override_path(cfg)
+    current: dict[str, Any] = _read_toml(path) if path.is_file() else {}
+    for dotted, value in values.items():
+        section, key = dotted.split(".", 1)
+        current.setdefault(section, {})[key] = float(value)
+    lines = ["# Written by the self-tuning loop (wth-edge tune). Delete this file to go back.",
+             f"# {note}" if note else "", ""]
+    for section in sorted(current):
+        lines.append(f"[{section}]")
+        for key in sorted(current[section]):
+            lines.append(f"{key} = {float(current[section][key]):.6g}")
+        lines.append("")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines))
+    os.replace(tmp, path)
+    return path
+
+
 def from_dict(data: dict[str, Any]) -> Config:
     cfg = Config()
     for f in fields(Config):
-        if f.name == "sources" or f.name not in data:
+        if f.name in ("sources", "untuned") or f.name not in data:
             continue
         section = data[f.name]
         if not isinstance(section, dict):
