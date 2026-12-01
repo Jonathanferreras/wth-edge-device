@@ -116,6 +116,23 @@ def test_gate_tracker_unknown_in_the_dark():
     assert tr.position == "unknown"
 
 
+def test_a_few_readings_dont_move_the_tracker_and_an_arm_never_seen_up_cant_go_down():
+    """Night of Nov 10: headlights lit a box for a second or two; the arm stayed invisible,
+    and those few "down" readings were the only ones that could tell."""
+    from wth_edge.detectors.gate import GateReading
+
+    cfg = cfgmod.GateDetectorSection()
+    tr = GateTracker(cfg)
+    for i in range(300):
+        glare = 100 <= i < 107
+        tr.update(i * 0.2, GateReading(0.0, not glare, stripe=0.1))
+    assert tr.position == "unknown"
+    tr = GateTracker(cfg)
+    for i in range(100):
+        tr.update(i * 0.2, GateReading(0.0, False, stripe=0.1))
+    assert tr.position == "unknown"
+
+
 def test_summary():
     assert summary([]) is None and summary([("unknown", 0.0)]) is None
     assert summary([("up", 1.0), ("up", 0.9), ("down", 1.0), ("unknown", 0.0)]) == "up"
